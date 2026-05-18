@@ -1,0 +1,2553 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: MercadoGame API specification
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+  - name: auth
+    description: Authentication operations
+  - name: users
+    description: User profile operations
+  - name: listings
+    description: Marketplace listing operations
+  - name: negotiations
+    description: Escrow negotiation operations
+  - name: chat
+    description: In-negotiation chat messages
+  - name: reviews
+    description: Review operations
+  - name: notifications
+    description: Notification operations
+  - name: gamification
+    description: XP, rankings, missions and achievements
+  - name: subscriptions
+    description: Premium subscription operations
+  - name: featured
+    description: Featured listing operations
+  - name: consignment
+    description: Garagem consignment operations
+  - name: games
+    description: Games and cities reference data
+  - name: admin
+    description: Admin operations
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  # AUTH
+  /auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Register new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Phone or CPF already registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Login with phone and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Get current authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/push-token:
+    post:
+      operationId: updatePushToken
+      tags: [auth]
+      summary: Update Expo push notification token
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+              required: [token]
+      responses:
+        "200":
+          description: Token updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  # USERS
+  /users/{id}:
+    get:
+      operationId: getUserById
+      tags: [users]
+      summary: Get public user profile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicUserProfile"
+        "404":
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /users/me:
+    put:
+      operationId: updateMe
+      tags: [users]
+      summary: Update current user profile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+
+  /users/{id}/reviews:
+    get:
+      operationId: getUserReviews
+      tags: [users]
+      summary: Get reviews for a user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [buyer, seller]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: Reviews list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewListResponse"
+
+  /users/{id}/stats:
+    get:
+      operationId: getUserStats
+      tags: [users]
+      summary: Get user statistics
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: User stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserStats"
+
+  /users/me/card-photo:
+    post:
+      operationId: uploadCardPhoto
+      tags: [users]
+      summary: Upload player card photo for verification
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                photoUrl:
+                  type: string
+                isExpressVerification:
+                  type: boolean
+              required: [photoUrl]
+      responses:
+        "200":
+          description: Photo uploaded, verification pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /users/check-cpf:
+    post:
+      operationId: checkCpf
+      tags: [users]
+      summary: Check if CPF is available (not banned or taken)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cpf:
+                  type: string
+              required: [cpf]
+      responses:
+        "200":
+          description: CPF availability
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: boolean
+                  banned:
+                    type: boolean
+                required: [available, banned]
+
+  /users/check-phone:
+    post:
+      operationId: checkPhone
+      tags: [users]
+      summary: Check if phone is available (not banned or taken)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+              required: [phone]
+      responses:
+        "200":
+          description: Phone availability
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: boolean
+                  banned:
+                    type: boolean
+                required: [available, banned]
+
+  # LISTINGS
+  /listings:
+    get:
+      operationId: getListings
+      tags: [listings]
+      summary: Get marketplace listings with filters
+      parameters:
+        - name: gameId
+          in: query
+          schema:
+            type: integer
+        - name: cityId
+          in: query
+          schema:
+            type: integer
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [car, property, kk]
+        - name: onlineOnly
+          in: query
+          schema:
+            type: boolean
+        - name: verifiedOnly
+          in: query
+          schema:
+            type: boolean
+        - name: minPrice
+          in: query
+          schema:
+            type: number
+        - name: maxPrice
+          in: query
+          schema:
+            type: number
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [newest, price_asc, price_desc, featured]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: Listings list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListingListResponse"
+
+    post:
+      operationId: createListing
+      tags: [listings]
+      summary: Create a new listing
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateListingRequest"
+      responses:
+        "201":
+          description: Listing created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Listing"
+        "403":
+          description: Listing limit reached (free plan)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /listings/mine:
+    get:
+      operationId: getMyListings
+      tags: [listings]
+      summary: Get current user's listings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, paused, sold, deleted]
+      responses:
+        "200":
+          description: My listings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListingListResponse"
+
+  /listings/garagem:
+    get:
+      operationId: getGaragem
+      tags: [listings]
+      summary: Get Garagem consignment listings
+      parameters:
+        - name: gameId
+          in: query
+          schema:
+            type: integer
+        - name: cityId
+          in: query
+          schema:
+            type: integer
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [car, property, kk]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: Garagem listings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListingListResponse"
+
+  /listings/{id}:
+    get:
+      operationId: getListingById
+      tags: [listings]
+      summary: Get listing detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Listing detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListingDetail"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    put:
+      operationId: updateListing
+      tags: [listings]
+      summary: Update a listing
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateListingRequest"
+      responses:
+        "200":
+          description: Updated listing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Listing"
+
+    delete:
+      operationId: deleteListing
+      tags: [listings]
+      summary: Delete a listing
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Listing deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  # NEGOTIATIONS
+  /negotiations:
+    post:
+      operationId: createNegotiation
+      tags: [negotiations]
+      summary: Start a negotiation (buy a listing)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                listingId:
+                  type: string
+              required: [listingId]
+      responses:
+        "201":
+          description: Negotiation created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+        "400":
+          description: Seller offline or invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /negotiations/mine:
+    get:
+      operationId: getMyNegotiations
+      tags: [negotiations]
+      summary: Get current user's negotiations
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [buyer, seller]
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: My negotiations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NegotiationListResponse"
+
+  /negotiations/{id}:
+    get:
+      operationId: getNegotiationById
+      tags: [negotiations]
+      summary: Get negotiation detail
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Negotiation detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  /negotiations/{id}/accept:
+    post:
+      operationId: acceptNegotiation
+      tags: [negotiations]
+      summary: Seller accepts negotiation
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Negotiation accepted, PIX generated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  /negotiations/{id}/reject:
+    post:
+      operationId: rejectNegotiation
+      tags: [negotiations]
+      summary: Seller rejects negotiation
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Negotiation rejected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  /negotiations/{id}/proof:
+    post:
+      operationId: sendNegotiationProof
+      tags: [negotiations]
+      summary: Seller sends proof screenshot
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                screenshotUrl:
+                  type: string
+              required: [screenshotUrl]
+      responses:
+        "200":
+          description: Proof sent, auto-release timer started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  /negotiations/{id}/confirm:
+    post:
+      operationId: confirmNegotiation
+      tags: [negotiations]
+      summary: Buyer confirms receipt
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Negotiation confirmed, payment released
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  /negotiations/{id}/cancel:
+    post:
+      operationId: cancelNegotiation
+      tags: [negotiations]
+      summary: Cancel a negotiation
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Negotiation cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  /negotiations/{id}/dispute:
+    post:
+      operationId: openDispute
+      tags: [negotiations]
+      summary: Open a dispute
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                evidenceUrls:
+                  type: array
+                  items:
+                    type: string
+              required: [reason]
+      responses:
+        "200":
+          description: Dispute opened
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  # REVIEWS
+  /reviews:
+    post:
+      operationId: createReview
+      tags: [reviews]
+      summary: Submit a review after negotiation
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateReviewRequest"
+      responses:
+        "201":
+          description: Review submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Review"
+
+  # NOTIFICATIONS
+  /notifications:
+    get:
+      operationId: getNotifications
+      tags: [notifications]
+      summary: Get user notifications
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 30
+      responses:
+        "200":
+          description: Notifications list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationListResponse"
+
+  /notifications/read-all:
+    post:
+      operationId: markAllNotificationsRead
+      tags: [notifications]
+      summary: Mark all notifications as read
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: All marked as read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /notifications/{id}/read:
+    post:
+      operationId: markNotificationRead
+      tags: [notifications]
+      summary: Mark a notification as read
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Notification marked as read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  # GAMIFICATION
+  /gamification/rankings:
+    get:
+      operationId: getRankings
+      tags: [gamification]
+      summary: Get leaderboard rankings
+      parameters:
+        - name: category
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [volume, trust, xp, seller, buyer]
+        - name: cityId
+          in: query
+          schema:
+            type: integer
+        - name: gameId
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Rankings list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RankingListResponse"
+
+  /gamification/missions:
+    get:
+      operationId: getMyMissions
+      tags: [gamification]
+      summary: Get current user's active missions
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Active missions with progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MissionListResponse"
+
+  /gamification/achievements:
+    get:
+      operationId: getMyAchievements
+      tags: [gamification]
+      summary: Get current user's achievements
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Achievements list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AchievementListResponse"
+
+  /gamification/xp-history:
+    get:
+      operationId: getXpHistory
+      tags: [gamification]
+      summary: Get XP event history
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 30
+      responses:
+        "200":
+          description: XP events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/XpHistoryResponse"
+
+  # SUBSCRIPTIONS
+  /subscriptions/me:
+    get:
+      operationId: getMySubscription
+      tags: [subscriptions]
+      summary: Get current user subscription
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current subscription or null
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionResponse"
+
+  /subscriptions:
+    post:
+      operationId: createSubscription
+      tags: [subscriptions]
+      summary: Create premium subscription
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plan:
+                  type: string
+                  enum: [premium]
+              required: [plan]
+      responses:
+        "201":
+          description: Subscription created with payment link
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  paymentUrl:
+                    type: string
+                  subscriptionId:
+                    type: string
+                required: [paymentUrl, subscriptionId]
+
+  /subscriptions/cancel:
+    post:
+      operationId: cancelSubscription
+      tags: [subscriptions]
+      summary: Cancel active subscription
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Subscription cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  # FEATURED LISTINGS
+  /featured:
+    post:
+      operationId: purchaseFeatured
+      tags: [featured]
+      summary: Purchase featured listing slot
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                listingId:
+                  type: string
+                planType:
+                  type: string
+                  enum: ["24h", "3days", "7days"]
+              required: [listingId, planType]
+      responses:
+        "201":
+          description: Featured purchase initiated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  paymentUrl:
+                    type: string
+                required: [paymentUrl]
+
+  # CONSIGNMENT
+  /consignments:
+    get:
+      operationId: getMyConsignments
+      tags: [consignment]
+      summary: Get current user's consignment items
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Consignment items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsignmentListResponse"
+
+    post:
+      operationId: createConsignment
+      tags: [consignment]
+      summary: Create a consignment item (Premium only)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConsignmentRequest"
+      responses:
+        "201":
+          description: Consignment created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsignmentItem"
+        "403":
+          description: Premium required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /consignments/{id}:
+    delete:
+      operationId: deleteConsignment
+      tags: [consignment]
+      summary: Request consignment item return
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Return requested
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  # GAMES & CITIES
+  /games:
+    get:
+      operationId: getGames
+      tags: [games]
+      summary: Get available games
+      responses:
+        "200":
+          description: Games list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GameListResponse"
+
+  /games/{id}/cities:
+    get:
+      operationId: getGameCities
+      tags: [games]
+      summary: Get cities for a game
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Cities list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CityListResponse"
+
+  # ADMIN
+  /admin/stats:
+    get:
+      operationId: getAdminStats
+      tags: [admin]
+      summary: Get admin dashboard stats
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Admin stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminStats"
+
+  /admin/verifications:
+    get:
+      operationId: getVerificationQueue
+      tags: [admin]
+      summary: Get pending verification queue
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: expressFirst
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Verification queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerificationQueueResponse"
+
+  /admin/verifications/{userId}/approve:
+    post:
+      operationId: approveVerification
+      tags: [admin]
+      summary: Approve user verification
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: User approved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /admin/verifications/{userId}/reject:
+    post:
+      operationId: rejectVerification
+      tags: [admin]
+      summary: Reject user verification
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required: [reason]
+      responses:
+        "200":
+          description: User rejected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /admin/disputes:
+    get:
+      operationId: getAdminDisputes
+      tags: [admin]
+      summary: Get disputes for admin review
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: Disputes list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDisputeListResponse"
+
+  /admin/disputes/{id}:
+    put:
+      operationId: resolveDispute
+      tags: [admin]
+      summary: Resolve a dispute
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                resolution:
+                  type: string
+                  enum: [resolved_seller, resolved_buyer]
+                adminNotes:
+                  type: string
+              required: [resolution]
+      responses:
+        "200":
+          description: Dispute resolved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /admin/users:
+    get:
+      operationId: getAdminUsers
+      tags: [admin]
+      summary: Search and list users for admin
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: Users list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserListResponse"
+
+  /admin/users/{id}/ban:
+    post:
+      operationId: banUser
+      tags: [admin]
+      summary: Permanently ban a user
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required: [reason]
+      responses:
+        "200":
+          description: User banned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  # CHAT
+  /chat/{negotiationId}/messages:
+    get:
+      operationId: getChatMessages
+      tags: [chat]
+      summary: Get messages for a negotiation
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: negotiationId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Messages list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatMessageListResponse"
+    post:
+      operationId: sendChatMessage
+      tags: [chat]
+      summary: Send a message in a negotiation thread
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: negotiationId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendMessageRequest"
+      responses:
+        "201":
+          description: Message sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatMessage"
+
+  /chat/{negotiationId}/read:
+    post:
+      operationId: markMessagesRead
+      tags: [chat]
+      summary: Mark messages as read
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: negotiationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Messages marked as read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /admin/garagem:
+    get:
+      operationId: getAdminGaragem
+      tags: [admin]
+      summary: Get consignment items pending curation
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+      responses:
+        "200":
+          description: Consignment items for admin
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsignmentListResponse"
+
+  /admin/garagem/{id}/publish:
+    post:
+      operationId: publishConsignment
+      tags: [admin]
+      summary: Publish consignment item to marketplace
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishConsignmentRequest"
+      responses:
+        "200":
+          description: Consignment published
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishConsignmentResponse"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required: [status]
+
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+      required: [success]
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+      required: [error, message]
+
+    RegisterRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        phone:
+          type: string
+        cpf:
+          type: string
+        password:
+          type: string
+        referralCode:
+          type: string
+      required: [name, phone, cpf, password]
+
+    LoginRequest:
+      type: object
+      properties:
+        phone:
+          type: string
+        password:
+          type: string
+      required: [phone, password]
+
+    AuthResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/UserProfile"
+      required: [token, user]
+
+    UserProfile:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        phone:
+          type: string
+        cpf:
+          type: string
+        role:
+          type: string
+          enum: [user, admin, authorized_seller]
+        verificationStatus:
+          type: string
+          enum: [pending, approved, rejected, banned]
+        profilePhotoUrl:
+          type: string
+          nullable: true
+        cardPhotoUrl:
+          type: string
+          nullable: true
+        premiumUntil:
+          type: string
+          nullable: true
+        xp:
+          type: integer
+        sellerBadge:
+          type: string
+          enum: [none, bronze, silver, gold, diamond, legendary]
+        buyerBadge:
+          type: string
+          enum: [none, bronze, silver, gold, diamond, legendary]
+        loginStreak:
+          type: integer
+        referralCode:
+          type: string
+        sellerNegotiationsCount:
+          type: integer
+        buyerNegotiationsCount:
+          type: integer
+        isExpressVerification:
+          type: boolean
+        createdAt:
+          type: string
+      required:
+        - id
+        - name
+        - phone
+        - cpf
+        - role
+        - verificationStatus
+        - xp
+        - sellerBadge
+        - buyerBadge
+        - loginStreak
+        - referralCode
+        - sellerNegotiationsCount
+        - buyerNegotiationsCount
+        - isExpressVerification
+        - createdAt
+
+    PublicUserProfile:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        profilePhotoUrl:
+          type: string
+          nullable: true
+        verificationStatus:
+          type: string
+        sellerBadge:
+          type: string
+        buyerBadge:
+          type: string
+        xp:
+          type: integer
+        sellerNegotiationsCount:
+          type: integer
+        buyerNegotiationsCount:
+          type: integer
+        sellerRatingAvg:
+          type: number
+          nullable: true
+        buyerRatingAvg:
+          type: number
+          nullable: true
+        isPremium:
+          type: boolean
+        isOnline:
+          type: boolean
+        createdAt:
+          type: string
+      required:
+        - id
+        - name
+        - verificationStatus
+        - sellerBadge
+        - buyerBadge
+        - xp
+        - sellerNegotiationsCount
+        - buyerNegotiationsCount
+        - isPremium
+        - isOnline
+        - createdAt
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        profilePhotoUrl:
+          type: string
+
+    UserStats:
+      type: object
+      properties:
+        userId:
+          type: string
+        totalVolume:
+          type: number
+        sellerNegotiationsCount:
+          type: integer
+        buyerNegotiationsCount:
+          type: integer
+        sellerRatingAvg:
+          type: number
+          nullable: true
+        buyerRatingAvg:
+          type: number
+          nullable: true
+        disputeRate:
+          type: number
+        memberSince:
+          type: string
+        monthlyRank:
+          type: integer
+          nullable: true
+      required:
+        - userId
+        - totalVolume
+        - sellerNegotiationsCount
+        - buyerNegotiationsCount
+        - disputeRate
+        - memberSince
+
+    Listing:
+      type: object
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        gameId:
+          type: integer
+        cityId:
+          type: integer
+        category:
+          type: string
+          enum: [car, property, kk]
+        listingCode:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        price:
+          type: number
+        status:
+          type: string
+          enum: [active, paused, sold, deleted]
+        isFeatured:
+          type: boolean
+        isGaragem:
+          type: boolean
+        views:
+          type: integer
+        photos:
+          type: array
+          items:
+            $ref: "#/components/schemas/ListingPhoto"
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+      required:
+        - id
+        - userId
+        - gameId
+        - cityId
+        - category
+        - listingCode
+        - title
+        - description
+        - price
+        - status
+        - isFeatured
+        - isGaragem
+        - views
+        - photos
+        - createdAt
+        - updatedAt
+
+    ListingDetail:
+      allOf:
+        - $ref: "#/components/schemas/Listing"
+        - type: object
+          properties:
+            seller:
+              $ref: "#/components/schemas/PublicUserProfile"
+            sellerIsOnline:
+              type: boolean
+          required: [seller, sellerIsOnline]
+
+    ListingPhoto:
+      type: object
+      properties:
+        id:
+          type: string
+        url:
+          type: string
+        order:
+          type: integer
+      required: [id, url, order]
+
+    ListingListResponse:
+      type: object
+      properties:
+        listings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Listing"
+        total:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+      required: [listings, total, page, totalPages]
+
+    CreateListingRequest:
+      type: object
+      properties:
+        gameId:
+          type: integer
+        cityId:
+          type: integer
+        category:
+          type: string
+          enum: [car, property, kk]
+        title:
+          type: string
+        description:
+          type: string
+        price:
+          type: number
+        photoUrls:
+          type: array
+          items:
+            type: string
+      required: [gameId, cityId, category, title, description, price]
+
+    UpdateListingRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        price:
+          type: number
+        status:
+          type: string
+          enum: [active, paused]
+        photoUrls:
+          type: array
+          items:
+            type: string
+
+    Negotiation:
+      type: object
+      properties:
+        id:
+          type: string
+        listingId:
+          type: string
+        buyerId:
+          type: string
+        sellerId:
+          type: string
+        amount:
+          type: number
+        platformFeePct:
+          type: number
+        platformFeeAmount:
+          type: number
+        netAmount:
+          type: number
+        status:
+          type: string
+        pixQrCode:
+          type: string
+          nullable: true
+        pixCopyPaste:
+          type: string
+          nullable: true
+        pixExpiresAt:
+          type: string
+          nullable: true
+        proofScreenshotUrl:
+          type: string
+          nullable: true
+        proofSentAt:
+          type: string
+          nullable: true
+        autoReleaseAt:
+          type: string
+          nullable: true
+        acceptedAt:
+          type: string
+          nullable: true
+        paidAt:
+          type: string
+          nullable: true
+        confirmedAt:
+          type: string
+          nullable: true
+        completedAt:
+          type: string
+          nullable: true
+        cancelledAt:
+          type: string
+          nullable: true
+        listing:
+          $ref: "#/components/schemas/Listing"
+          nullable: true
+        buyer:
+          $ref: "#/components/schemas/PublicUserProfile"
+          nullable: true
+        seller:
+          $ref: "#/components/schemas/PublicUserProfile"
+          nullable: true
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+      required:
+        - id
+        - listingId
+        - buyerId
+        - sellerId
+        - amount
+        - platformFeePct
+        - platformFeeAmount
+        - netAmount
+        - status
+        - createdAt
+        - updatedAt
+
+    NegotiationListResponse:
+      type: object
+      properties:
+        negotiations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Negotiation"
+        total:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+      required: [negotiations, total, page, totalPages]
+
+    Review:
+      type: object
+      properties:
+        id:
+          type: string
+        negotiationId:
+          type: string
+        reviewerId:
+          type: string
+        reviewedId:
+          type: string
+        role:
+          type: string
+          enum: [buyer, seller]
+        rating:
+          type: integer
+        comment:
+          type: string
+          nullable: true
+        reviewerName:
+          type: string
+        createdAt:
+          type: string
+      required: [id, negotiationId, reviewerId, reviewedId, role, rating, reviewerName, createdAt]
+
+    CreateReviewRequest:
+      type: object
+      properties:
+        negotiationId:
+          type: string
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+      required: [negotiationId, rating]
+
+    ReviewListResponse:
+      type: object
+      properties:
+        reviews:
+          type: array
+          items:
+            $ref: "#/components/schemas/Review"
+        total:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+        averageRating:
+          type: number
+          nullable: true
+      required: [reviews, total, page, totalPages]
+
+    Notification:
+      type: object
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        type:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        data:
+          type: string
+          nullable: true
+        readAt:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+      required: [id, userId, type, title, body, createdAt]
+
+    NotificationListResponse:
+      type: object
+      properties:
+        notifications:
+          type: array
+          items:
+            $ref: "#/components/schemas/Notification"
+        total:
+          type: integer
+        unreadCount:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+      required: [notifications, total, unreadCount, page, totalPages]
+
+    RankingEntry:
+      type: object
+      properties:
+        position:
+          type: integer
+        userId:
+          type: string
+        name:
+          type: string
+        profilePhotoUrl:
+          type: string
+          nullable: true
+        sellerBadge:
+          type: string
+        buyerBadge:
+          type: string
+        value:
+          type: number
+        isPremium:
+          type: boolean
+      required: [position, userId, name, sellerBadge, buyerBadge, value, isPremium]
+
+    RankingListResponse:
+      type: object
+      properties:
+        category:
+          type: string
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/RankingEntry"
+        myPosition:
+          type: integer
+          nullable: true
+      required: [category, entries]
+
+    Mission:
+      type: object
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        xpReward:
+          type: integer
+        requirementCount:
+          type: integer
+        progress:
+          type: integer
+        completed:
+          type: boolean
+        completedAt:
+          type: string
+          nullable: true
+      required: [id, type, title, description, xpReward, requirementCount, progress, completed]
+
+    MissionListResponse:
+      type: object
+      properties:
+        missions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Mission"
+        weekResetAt:
+          type: string
+      required: [missions, weekResetAt]
+
+    Achievement:
+      type: object
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        rewardType:
+          type: string
+        iconName:
+          type: string
+          nullable: true
+        unlockedAt:
+          type: string
+          nullable: true
+        unlocked:
+          type: boolean
+      required: [id, type, name, description, rewardType, unlocked]
+
+    AchievementListResponse:
+      type: object
+      properties:
+        achievements:
+          type: array
+          items:
+            $ref: "#/components/schemas/Achievement"
+        unlockedCount:
+          type: integer
+        totalCount:
+          type: integer
+      required: [achievements, unlockedCount, totalCount]
+
+    XpEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        eventType:
+          type: string
+        xpAmount:
+          type: integer
+        createdAt:
+          type: string
+      required: [id, eventType, xpAmount, createdAt]
+
+    XpHistoryResponse:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/XpEvent"
+        total:
+          type: integer
+        totalXp:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+      required: [events, total, totalXp, page, totalPages]
+
+    Subscription:
+      type: object
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        plan:
+          type: string
+        status:
+          type: string
+        currentPeriodStart:
+          type: string
+          nullable: true
+        currentPeriodEnd:
+          type: string
+          nullable: true
+        cancelledAt:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+      required: [id, userId, plan, status, createdAt]
+
+    SubscriptionResponse:
+      type: object
+      properties:
+        subscription:
+          $ref: "#/components/schemas/Subscription"
+          nullable: true
+        isPremium:
+          type: boolean
+      required: [isPremium]
+
+    ConsignmentItem:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerId:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        minPrice:
+          type: number
+        maxPrice:
+          type: number
+        ownerPixKey:
+          type: string
+        status:
+          type: string
+          enum: [pending_curation, listed, sold, returned, expired]
+        listingId:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        expiresAt:
+          type: string
+      required:
+        - id
+        - ownerId
+        - title
+        - description
+        - minPrice
+        - maxPrice
+        - ownerPixKey
+        - status
+        - createdAt
+        - expiresAt
+
+    ConsignmentListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConsignmentItem"
+        total:
+          type: integer
+      required: [items, total]
+
+    CreateConsignmentRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        minPrice:
+          type: number
+        maxPrice:
+          type: number
+        ownerPixKey:
+          type: string
+      required: [title, description, minPrice, maxPrice, ownerPixKey]
+
+    Game:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        slug:
+          type: string
+      required: [id, name, slug]
+
+    GameListResponse:
+      type: object
+      properties:
+        games:
+          type: array
+          items:
+            $ref: "#/components/schemas/Game"
+      required: [games]
+
+    City:
+      type: object
+      properties:
+        id:
+          type: integer
+        gameId:
+          type: integer
+        name:
+          type: string
+      required: [id, gameId, name]
+
+    CityListResponse:
+      type: object
+      properties:
+        cities:
+          type: array
+          items:
+            $ref: "#/components/schemas/City"
+      required: [cities]
+
+    AdminStats:
+      type: object
+      properties:
+        pendingVerifications:
+          type: integer
+        openDisputes:
+          type: integer
+        todayVolume:
+          type: number
+        todayNegotiations:
+          type: integer
+        totalUsers:
+          type: integer
+        activeUsers:
+          type: integer
+        premiumUsers:
+          type: integer
+        totalRevenue:
+          type: number
+      required:
+        - pendingVerifications
+        - openDisputes
+        - todayVolume
+        - todayNegotiations
+        - totalUsers
+        - activeUsers
+        - premiumUsers
+        - totalRevenue
+
+    VerificationUser:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        phone:
+          type: string
+        cpf:
+          type: string
+        cardPhotoUrl:
+          type: string
+          nullable: true
+        isExpressVerification:
+          type: boolean
+        createdAt:
+          type: string
+      required: [id, name, phone, cpf, isExpressVerification, createdAt]
+
+    VerificationQueueResponse:
+      type: object
+      properties:
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/VerificationUser"
+        total:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+      required: [users, total, page, totalPages]
+
+    AdminDisputeListResponse:
+      type: object
+      properties:
+        disputes:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              negotiationId:
+                type: string
+              openedBy:
+                type: string
+              reason:
+                type: string
+              status:
+                type: string
+              evidenceUrls:
+                type: string
+                nullable: true
+              adminNotes:
+                type: string
+                nullable: true
+              negotiationAmount:
+                type: number
+              buyerName:
+                type: string
+              sellerName:
+                type: string
+              createdAt:
+                type: string
+            required:
+              - id
+              - negotiationId
+              - openedBy
+              - reason
+              - status
+              - negotiationAmount
+              - buyerName
+              - sellerName
+              - createdAt
+        total:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+      required: [disputes, total, page, totalPages]
+
+    AdminUserListResponse:
+      type: object
+      properties:
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserProfile"
+        total:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+      required: [users, total, page, totalPages]
+
+    ChatMessage:
+      type: object
+      properties:
+        id:
+          type: string
+        negotiationId:
+          type: string
+        senderId:
+          type: string
+        messageType:
+          type: string
+          enum: [text, image, system, pix_proof]
+        content:
+          type: string
+        imageUrl:
+          type: string
+          nullable: true
+        isRead:
+          type: boolean
+        createdAt:
+          type: string
+      required: [id, negotiationId, senderId, messageType, content, isRead, createdAt]
+
+    ChatMessageListResponse:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatMessage"
+        total:
+          type: integer
+        page:
+          type: integer
+      required: [messages, total, page]
+
+    SendMessageRequest:
+      type: object
+      properties:
+        content:
+          type: string
+        messageType:
+          type: string
+          enum: [text, image, system, pix_proof]
+        imageUrl:
+          type: string
+          nullable: true
+      required: [content]
+
+    PublishConsignmentRequest:
+      type: object
+      properties:
+        price:
+          type: number
+        gameId:
+          type: integer
+        cityId:
+          type: integer
+        photoUrls:
+          type: array
+          items:
+            type: string
+      required: [price, gameId, cityId]
+
+    PublishConsignmentResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        listingId:
+          type: string
+        listingCode:
+          type: string
+      required: [success, message, listingId, listingCode]

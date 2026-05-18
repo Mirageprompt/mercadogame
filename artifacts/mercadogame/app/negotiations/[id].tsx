@@ -1,0 +1,1301 @@
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+  Modal,
+  TextInput,
+  Platform,
+  ActivityIndicator,
+  Share,
+  Image,
+} from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Feather } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import { useColors } from "@/hooks/useColors";
+import { useAuth } from "@/contexts/AuthContext";
+import { getApiUrl } from "@/lib/api-url";
+import {
+  useGetNegotiationById,
+  useAcceptNegotiation,
+  useRejectNegotiation,
+  useCancelNegotiation,
+  useSendNegotiationProof,
+  useConfirmNegotiation,
+  useOpenDispute,
+} from "@workspace/api-client-react";
+import type { Negotiation } from "@workspace/api-client-react";
+
+// ─── Status display config ───────────────────────────────────────────────────
+
+const STATUS_CONFIG: Record<
+  string,
+  { label: string; color: string; bg: string; icon: string; description: string }
+> = {
+  pending_acceptance: {
+    label: "Aguardando vendedor",
+    color: "#F59E0B",
+    bg: "#F59E0B20",
+    icon: "clock",
+    description: "O vendedor tem 5 minutos para aceitar ou rejeitar a negociação.",
+  },
+  accepted: {
+    label: "Aceito – Pague o PIX",
+    color: "#3B82F6",
+    bg: "#3B82F620",
+    icon: "credit-card",
+    description: "A negociação foi aceita. Realize o pagamento via PIX.",
+  },
+  pix_pending: {
+    label: "PIX pendente",
+    color: "#3B82F6",
+    bg: "#3B82F620",
+    icon: "credit-card",
+    description: "Realize o pagamento via PIX para continuar.",
+  },
+  pix_confirmed: {
+    label: "PIX confirmado",
+    color: "#8B5CF6",
+    bg: "#8B5CF620",
+    icon: "check-circle",
+    description: "Pagamento confirmado. Aguardando o vendedor enviar a prova de entrega.",
+  },
+  proof_sent: {
+    label: "Prova enviada",
+    color: "#06B6D4",
+    bg: "#06B6D420",
+    icon: "image",
+    description: "O vendedor enviou a prova. Verifique e confirme ou abra uma disputa.",
+  },
+  confirmed: {
+    label: "Confirmado",
+    color: "#10B981",
+    bg: "#10B98120",
+    icon: "check-circle",
+    description: "Entrega confirmada. Pagamento será liberado para o vendedor.",
+  },
+  completed: {
+    label: "Concluído",
+    color: "#10B981",
+    bg: "#10B98120",
+    icon: "award",
+    description: "Negociação concluída com sucesso!",
+  },
+  cancelled: {
+    label: "Cancelado",
+    color: "#6B7280",
+    bg: "#6B728020",
+    icon: "x-circle",
+    description: "Esta negociação foi cancelada.",
+  },
+  disputed: {
+    label: "Em disputa",
+    color: "#EF4444",
+    bg: "#EF444420",
+    icon: "alert-circle",
+    description: "Uma disputa foi aberta. Nossa equipe irá analisar.",
+  },
+  dispute_resolved: {
+    label: "Disputa encerrada",
+    color: "#6B7280",
+    bg: "#6B728020",
+    icon: "check",
+    description: "A disputa foi resolvida.",
+  },
+};
+
+// ─── Timeline step ────────────────────────────────────────────────────────────
+
+const FLOW_STEPS = [
+  { key: "pending_acceptance", label: "Pedido enviado" },
+  { key: "pix_pending", label: "Aguardando pagamento" },
+  { key: "pix_confirmed", label: "Pagamento confirmado" },
+  { key: "proof_sent", label: "Prova enviada" },
+  { key: "completed", label: "Concluído" },
+];
+
+const FLOW_ORDER = [
+  "pending_acceptance",
+  "accepted",
+  "pix_pending",
+  "pix_confirmed",
+  "proof_sent",
+  "confirmed",
+  "completed",
+];
+
+function getFlowIndex(status: string): number {
+  const idx = FLOW_ORDER.indexOf(status);
+  return idx >= 0 ? idx : -1;
+}
+
+// ─── Sub-components ──────────────────────────────────────────────────────────
+
+function StatusBanner({ negotiation, colors }: { negotiation: Negotiation; colors: any }) {
+  const cfg = STATUS_CONFIG[negotiation.status] ?? {
+    label: negotiation.status,
+    color: "#6B7280",
+    bg: "#6B728020",
+    icon: "help-circle",
+    description: "",
+  };
+
+  return (
+    <View style={[styles.statusBanner, { backgroundColor: cfg.bg }]}>
+      <Feather name={cfg.icon as any} size={28} color={cfg.color} />
+      <Text style={[styles.statusBannerLabel, { color: cfg.color }]}>{cfg.label}</Text>
+      <Text style={[styles.statusBannerDesc, { color: cfg.color + "CC" }]}>{cfg.description}</Text>
+    </View>
+  );
+}
+
+function Timeline({ status, colors }: { status: string; colors: any }) {
+  const currentIdx = getFlowIndex(status);
+  const isTerminal = ["cancelled", "disputed", "dispute_resolved"].includes(status);
+
+  if (isTerminal) return null;
+
+  return (
+    <View style={[styles.timelineCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      {FLOW_STEPS.map((step, i) => {
+        const stepIdx = getFlowIndex(step.key);
+        const done = stepIdx <= currentIdx;
+        const active = stepIdx === currentIdx;
+
+        return (
+          <View key={step.key} style={styles.timelineRow}>
+            <View style={styles.timelineLeft}>
+              <View
+                style={[
+                  styles.timelineDot,
+                  {
+                    backgroundColor: done
+                      ? colors.primary
+                      : active
+                      ? colors.accent
+                      : colors.secondary,
+                    borderColor: done
+                      ? colors.primary
+                      : active
+                      ? colors.accent
+                      : colors.border,
+                  },
+                ]}
+              >
+                {done && <Feather name="check" size={10} color={colors.primaryForeground} />}
+              </View>
+              {i < FLOW_STEPS.length - 1 && (
+                <View
+                  style={[
+                    styles.timelineLine,
+                    { backgroundColor: done ? colors.primary : colors.border },
+                  ]}
+                />
+              )}
+            </View>
+            <Text
+              style={[
+                styles.timelineLabel,
+                {
+                  color: done ? colors.foreground : colors.mutedForeground,
+                  fontFamily: active ? "DMSans_600SemiBold" : "DMSans_400Regular",
+                },
+              ]}
+            >
+              {step.label}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function AmountCard({ negotiation, colors }: { negotiation: Negotiation; colors: any }) {
+  return (
+    <View style={[styles.amountCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Resumo financeiro</Text>
+      <View style={styles.amountRow}>
+        <Text style={[styles.amountLabel, { color: colors.mutedForeground }]}>Valor total</Text>
+        <Text style={[styles.amountValue, { color: colors.foreground }]}>
+          R$ {Number(negotiation.amount).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+        </Text>
+      </View>
+      <View style={styles.amountRow}>
+        <Text style={[styles.amountLabel, { color: colors.mutedForeground }]}>
+          Taxa plataforma ({negotiation.platformFeePct}%)
+        </Text>
+        <Text style={[styles.amountValue, { color: colors.mutedForeground }]}>
+          – R$ {Number(negotiation.platformFeeAmount).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+        </Text>
+      </View>
+      <View style={[styles.amountDivider, { backgroundColor: colors.border }]} />
+      <View style={styles.amountRow}>
+        <Text style={[styles.amountLabel, { color: colors.foreground, fontFamily: "DMSans_600SemiBold" }]}>
+          Valor líquido (vendedor)
+        </Text>
+        <Text style={[styles.amountTotal, { color: colors.primary }]}>
+          R$ {Number(negotiation.netAmount).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+// ─── PIX Payment section ──────────────────────────────────────────────────────
+
+function PixSection({
+  negotiation,
+  colors,
+  onPixConfirmed,
+}: {
+  negotiation: Negotiation;
+  colors: any;
+  onPixConfirmed: () => void;
+}) {
+  const { token } = useAuth();
+
+  async function handleCopy() {
+    if (!negotiation.pixCopyPaste) return;
+    try {
+      await Share.share({ message: negotiation.pixCopyPaste });
+    } catch {
+      // Share dismissed
+    }
+  }
+
+  async function handleConfirmPix() {
+    Alert.alert(
+      "Confirmar pagamento PIX",
+      "Confirme apenas após realizar o pagamento. Esta ação é irreversível.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        {
+          text: "Confirmar",
+          onPress: async () => {
+            try {
+              const res = await fetch(
+                `${getApiUrl()}/api/negotiations/${negotiation.id}/pix-confirm`,
+                {
+                  method: "POST",
+                  headers: { Authorization: `Bearer ${token ?? ""}` },
+                },
+              );
+              if (res.ok) {
+                onPixConfirmed();
+              } else {
+                Alert.alert("Erro", "Não foi possível confirmar o PIX. Tente novamente.");
+              }
+            } catch {
+              Alert.alert("Erro", "Falha na conexão.");
+            }
+          },
+        },
+      ],
+    );
+  }
+
+  return (
+    <View style={[styles.pixCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.pixHeader}>
+        <Feather name="credit-card" size={20} color={colors.primary} />
+        <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Pagamento via PIX</Text>
+      </View>
+
+      {negotiation.pixCopyPaste ? (
+        <>
+          {/* QR Code gerado pelo Mercado Pago */}
+          {negotiation.pixQrCode && (
+            <View style={styles.qrContainer}>
+              <Image
+                source={{ uri: `data:image/png;base64,${negotiation.pixQrCode}` }}
+                style={styles.qrImage}
+                resizeMode="contain"
+              />
+              <Text style={[styles.qrHint, { color: colors.mutedForeground }]}>
+                Escaneie com o app do seu banco
+              </Text>
+            </View>
+          )}
+
+          <View style={[styles.pixDivider, { backgroundColor: colors.border }]}>
+            <Text style={[styles.pixDividerText, { color: colors.mutedForeground, backgroundColor: colors.card }]}>
+              ou use o código copia e cola
+            </Text>
+          </View>
+
+          <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+            Cole no campo PIX do seu banco:
+          </Text>
+          <View
+            style={[styles.pixCodeBox, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+          >
+            <Text
+              style={[styles.pixCode, { color: colors.foreground }]}
+              numberOfLines={3}
+              selectable
+            >
+              {negotiation.pixCopyPaste}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.copyBtn, { backgroundColor: colors.primary }]}
+            onPress={handleCopy}
+          >
+            <Feather name="share-2" size={16} color={colors.primaryForeground} />
+            <Text style={[styles.copyBtnText, { color: colors.primaryForeground }]}>
+              Compartilhar / Copiar código PIX
+            </Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <View style={[styles.pixNoCode, { backgroundColor: colors.secondary }]}>
+          <Feather name="info" size={16} color={colors.mutedForeground} />
+          <Text style={[styles.pixHint, { color: colors.mutedForeground, flex: 1 }]}>
+            O código PIX será gerado em breve. Aguarde.
+          </Text>
+        </View>
+      )}
+
+      {negotiation.pixExpiresAt && (
+        <Text style={[styles.pixExpiry, { color: colors.accent }]}>
+          ⏱ Expira em: {new Date(negotiation.pixExpiresAt).toLocaleString("pt-BR")}
+        </Text>
+      )}
+
+      <TouchableOpacity
+        style={[styles.confirmPixBtn, { backgroundColor: colors.primary }]}
+        onPress={handleConfirmPix}
+      >
+        <Feather name="check-circle" size={18} color={colors.primaryForeground} />
+        <Text style={[styles.confirmPixBtnText, { color: colors.primaryForeground }]}>
+          Já paguei – Confirmar PIX
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+// ─── Proof section ────────────────────────────────────────────────────────────
+
+function ProofSentSection({
+  negotiation,
+  colors,
+  onConfirm,
+  onDispute,
+}: {
+  negotiation: Negotiation;
+  colors: any;
+  onConfirm: () => void;
+  onDispute: () => void;
+}) {
+  return (
+    <View style={[styles.proofCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.pixHeader}>
+        <Feather name="image" size={20} color={colors.accent} />
+        <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Prova de entrega</Text>
+      </View>
+
+      {negotiation.proofScreenshotUrl ? (
+        <Image
+          source={{ uri: negotiation.proofScreenshotUrl }}
+          style={[styles.proofImage, { borderColor: colors.border }]}
+          resizeMode="cover"
+        />
+      ) : (
+        <View style={[styles.pixNoCode, { backgroundColor: colors.secondary }]}>
+          <Feather name="image" size={16} color={colors.mutedForeground} />
+          <Text style={[styles.pixHint, { color: colors.mutedForeground, flex: 1 }]}>
+            Nenhuma imagem de prova foi anexada.
+          </Text>
+        </View>
+      )}
+
+      {negotiation.proofSentAt && (
+        <Text style={[styles.pixExpiry, { color: colors.mutedForeground }]}>
+          Enviado em: {new Date(negotiation.proofSentAt).toLocaleString("pt-BR")}
+        </Text>
+      )}
+
+      <View style={styles.proofActions}>
+        <TouchableOpacity
+          style={[styles.proofBtn, { backgroundColor: colors.primary, flex: 1 }]}
+          onPress={onConfirm}
+        >
+          <Feather name="check" size={16} color={colors.primaryForeground} />
+          <Text style={[styles.proofBtnText, { color: colors.primaryForeground }]}>Confirmar recebimento</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.proofBtn, { backgroundColor: "#EF444420", borderColor: "#EF4444", borderWidth: 1 }]}
+          onPress={onDispute}
+        >
+          <Feather name="alert-circle" size={16} color="#EF4444" />
+          <Text style={[styles.proofBtnText, { color: "#EF4444" }]}>Disputar</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+// ─── Dispute modal ────────────────────────────────────────────────────────────
+
+function DisputeModal({
+  visible,
+  onClose,
+  onSubmit,
+  colors,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onSubmit: (reason: string) => void;
+  colors: any;
+}) {
+  const [reason, setReason] = useState("");
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalSheet, { backgroundColor: colors.card }]}>
+          <View style={styles.modalHandle} />
+          <Text style={[styles.modalTitle, { color: colors.foreground }]}>Abrir disputa</Text>
+          <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
+            Descreva o problema para que nossa equipe possa analisar.
+          </Text>
+
+          <View style={[styles.reasonInput, { backgroundColor: colors.background, borderColor: colors.border }]}>
+            <TextInput
+              style={[styles.reasonText, { color: colors.foreground }]}
+              placeholder="Ex: O item entregue é diferente do anunciado..."
+              placeholderTextColor={colors.mutedForeground}
+              value={reason}
+              onChangeText={setReason}
+              multiline
+              numberOfLines={4}
+              textAlignVertical="top"
+            />
+          </View>
+
+          <View style={styles.modalActions}>
+            <TouchableOpacity
+              style={[styles.modalCancelBtn, { borderColor: colors.border, backgroundColor: colors.secondary }]}
+              onPress={onClose}
+            >
+              <Text style={[styles.modalCancelText, { color: colors.foreground }]}>Cancelar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modalSubmitBtn, { backgroundColor: "#EF4444", opacity: reason.trim().length < 10 ? 0.5 : 1 }]}
+              onPress={() => reason.trim().length >= 10 && onSubmit(reason.trim())}
+            >
+              <Text style={styles.modalSubmitText}>Abrir disputa</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ─── Proof upload modal (for seller) ─────────────────────────────────────────
+
+function ProofUploadModal({
+  visible,
+  onClose,
+  onSubmit,
+  colors,
+  loading,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onSubmit: (photoUri: string) => void;
+  colors: any;
+  loading: boolean;
+}) {
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+
+  async function pickPhoto() {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      quality: 0.8,
+    });
+    if (!result.canceled && result.assets[0]) setPhotoUri(result.assets[0].uri);
+  }
+
+  async function takePhoto() {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert("Permissão necessária", "Precisamos da câmera.");
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({ allowsEditing: true, quality: 0.8 });
+    if (!result.canceled && result.assets[0]) setPhotoUri(result.assets[0].uri);
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalSheet, { backgroundColor: colors.card }]}>
+          <View style={styles.modalHandle} />
+          <Text style={[styles.modalTitle, { color: colors.foreground }]}>Enviar prova de entrega</Text>
+          <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
+            Tire uma foto ou escolha uma imagem que comprove a entrega do item.
+          </Text>
+
+          {photoUri ? (
+            <View style={styles.proofPreviewContainer}>
+              <Image
+                source={{ uri: photoUri }}
+                style={[styles.proofPreview, { borderColor: colors.primary }]}
+                resizeMode="cover"
+              />
+              <TouchableOpacity
+                style={[styles.changeBtn, { borderColor: colors.border }]}
+                onPress={pickPhoto}
+              >
+                <Text style={[styles.changeBtnText, { color: colors.foreground }]}>Trocar foto</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.photoOptions}>
+              <TouchableOpacity
+                style={[styles.photoOptionBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+                onPress={takePhoto}
+              >
+                <Feather name="camera" size={24} color={colors.primary} />
+                <Text style={[styles.photoOptionText, { color: colors.foreground }]}>Câmera</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.photoOptionBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+                onPress={pickPhoto}
+              >
+                <Feather name="image" size={24} color={colors.accent} />
+                <Text style={[styles.photoOptionText, { color: colors.foreground }]}>Galeria</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <View style={styles.modalActions}>
+            <TouchableOpacity
+              style={[styles.modalCancelBtn, { borderColor: colors.border, backgroundColor: colors.secondary }]}
+              onPress={onClose}
+              disabled={loading}
+            >
+              <Text style={[styles.modalCancelText, { color: colors.foreground }]}>Cancelar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.modalSubmitBtn,
+                { backgroundColor: colors.primary, opacity: (!photoUri || loading) ? 0.5 : 1 },
+              ]}
+              onPress={() => photoUri && onSubmit(photoUri)}
+              disabled={!photoUri || loading}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalSubmitText}>Enviar prova</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ─── Main hub screen ──────────────────────────────────────────────────────────
+
+export default function NegotiationHubScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const colors = useColors();
+  const { user, token } = useAuth();
+
+  const [disputeModalVisible, setDisputeModalVisible] = useState(false);
+  const [proofModalVisible, setProofModalVisible] = useState(false);
+  const [proofLoading, setProofLoading] = useState(false);
+
+  const {
+    data: negotiation,
+    isLoading,
+    refetch,
+  } = useGetNegotiationById(id ?? "", {
+    query: { enabled: !!id, refetchInterval: 15000 },
+  });
+
+  const { mutate: acceptNeg, isPending: accepting } = useAcceptNegotiation();
+  const { mutate: rejectNeg, isPending: rejecting } = useRejectNegotiation();
+  const { mutate: cancelNeg, isPending: cancelling } = useCancelNegotiation();
+  const { mutate: sendProof, isPending: sendingProof } = useSendNegotiationProof();
+  const { mutate: confirmNeg, isPending: confirming } = useConfirmNegotiation();
+  const { mutate: openDispute, isPending: disputing } = useOpenDispute();
+
+  const isBuyer = negotiation?.buyerId === user?.id;
+  const isSeller = negotiation?.sellerId === user?.id;
+  const status = negotiation?.status ?? "";
+
+  // ── Action handlers ──────────────────────────────────────────────────────
+
+  function handleAccept() {
+    Alert.alert("Aceitar negociação?", "O comprador será notificado para realizar o pagamento PIX.", [
+      { text: "Cancelar", style: "cancel" },
+      {
+        text: "Aceitar",
+        onPress: () =>
+          acceptNeg(
+            { id: id! },
+            {
+              onSuccess: () => refetch(),
+              onError: () => Alert.alert("Erro", "Não foi possível aceitar."),
+            },
+          ),
+      },
+    ]);
+  }
+
+  function handleReject() {
+    Alert.alert("Rejeitar negociação?", "Esta ação é irreversível.", [
+      { text: "Cancelar", style: "cancel" },
+      {
+        text: "Rejeitar",
+        style: "destructive",
+        onPress: () =>
+          rejectNeg(
+            { id: id! },
+            {
+              onSuccess: () => refetch(),
+              onError: () => Alert.alert("Erro", "Não foi possível rejeitar."),
+            },
+          ),
+      },
+    ]);
+  }
+
+  function handleCancel() {
+    Alert.alert("Cancelar negociação?", "Esta ação é irreversível.", [
+      { text: "Não", style: "cancel" },
+      {
+        text: "Cancelar negociação",
+        style: "destructive",
+        onPress: () =>
+          cancelNeg(
+            { id: id!, data: {} },
+            {
+              onSuccess: () => refetch(),
+              onError: () => Alert.alert("Erro", "Não foi possível cancelar."),
+            },
+          ),
+      },
+    ]);
+  }
+
+  function handleConfirmDelivery() {
+    Alert.alert(
+      "Confirmar recebimento?",
+      "Ao confirmar, o pagamento será liberado para o vendedor. Esta ação é irreversível.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        {
+          text: "Confirmar",
+          onPress: () =>
+            confirmNeg(
+              { id: id! },
+              {
+                onSuccess: () => refetch(),
+                onError: () => Alert.alert("Erro", "Não foi possível confirmar."),
+              },
+            ),
+        },
+      ],
+    );
+  }
+
+  function handleDisputeSubmit(reason: string) {
+    setDisputeModalVisible(false);
+    openDispute(
+      { id: id!, data: { reason } },
+      {
+        onSuccess: () => {
+          refetch();
+          Alert.alert("Disputa aberta", "Nossa equipe irá analisar em até 48h.");
+        },
+        onError: () => Alert.alert("Erro", "Não foi possível abrir a disputa."),
+      },
+    );
+  }
+
+  async function handleProofSubmit(photoUri: string) {
+    setProofLoading(true);
+    try {
+      sendProof(
+        { id: id!, data: { screenshotUrl: photoUri } },
+        {
+          onSuccess: () => {
+            setProofModalVisible(false);
+            refetch();
+            Alert.alert("Prova enviada!", "O comprador será notificado para confirmar o recebimento.");
+          },
+          onError: () => Alert.alert("Erro", "Não foi possível enviar a prova."),
+          onSettled: () => setProofLoading(false),
+        },
+      );
+    } catch {
+      setProofLoading(false);
+      Alert.alert("Erro", "Falha ao enviar.");
+    }
+  }
+
+  // ── Render ────────────────────────────────────────────────────────────────
+
+  const paddingTop = insets.top + (Platform.OS === "web" ? 67 : 0);
+  const paddingBottom = insets.bottom + (Platform.OS === "web" ? 34 : 24);
+
+  if (isLoading) {
+    return (
+      <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  if (!negotiation) {
+    return (
+      <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
+        <Feather name="alert-circle" size={40} color={colors.mutedForeground} />
+        <Text style={[styles.errorText, { color: colors.mutedForeground }]}>
+          Negociação não encontrada
+        </Text>
+        <TouchableOpacity onPress={() => router.back()}>
+          <Text style={[styles.backLink, { color: colors.primary }]}>Voltar</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  return (
+    <>
+      <ScrollView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: paddingTop + 16, paddingBottom },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* ─ Header ─ */}
+        <View style={styles.headerRow}>
+          <TouchableOpacity
+            style={[styles.backBtn, { backgroundColor: colors.secondary }]}
+            onPress={() => router.back()}
+          >
+            <Feather name="arrow-left" size={20} color={colors.foreground} />
+          </TouchableOpacity>
+          <View style={styles.headerCenter}>
+            <Text style={[styles.headerTitle, { color: colors.foreground }]}>
+              Negociação
+            </Text>
+            <Text style={[styles.headerSub, { color: colors.mutedForeground }]}>
+              #{negotiation.id.slice(0, 8).toUpperCase()}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.refreshBtn, { backgroundColor: colors.secondary }]}
+            onPress={() => refetch()}
+          >
+            <Feather name="refresh-cw" size={16} color={colors.foreground} />
+          </TouchableOpacity>
+        </View>
+
+        {/* ─ Status banner ─ */}
+        <StatusBanner negotiation={negotiation} colors={colors} />
+
+        {/* ─ Listing info ─ */}
+        {negotiation.listing && (
+          <View style={[styles.listingCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Feather name="package" size={18} color={colors.primary} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.listingTitle, { color: colors.foreground }]} numberOfLines={2}>
+                {negotiation.listing.title}
+              </Text>
+              <Text style={[styles.listingCode, { color: colors.mutedForeground }]}>
+                Cód: {(negotiation.listing as any).listingCode ?? "—"}
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* ─ Timeline ─ */}
+        <Timeline status={status} colors={colors} />
+
+        {/* ─ Amount card ─ */}
+        <AmountCard negotiation={negotiation} colors={colors} />
+
+        {/* ─── Phase-specific sections ─── */}
+
+        {/* PIX Payment: buyer sees this when accepted/pix_pending */}
+        {isBuyer && (status === "accepted" || status === "pix_pending") && (
+          <PixSection
+            negotiation={negotiation}
+            colors={colors}
+            onPixConfirmed={refetch}
+          />
+        )}
+
+        {/* Proof upload: seller sees this when pix_confirmed */}
+        {isSeller && status === "pix_confirmed" && (
+          <View style={[styles.sellerActionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Feather name="upload" size={20} color={colors.primary} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                Enviar prova de entrega
+              </Text>
+              <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+                Tire uma foto ou capture a tela mostrando que o item foi entregue ao comprador.
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.sendProofBtn, { backgroundColor: colors.primary }]}
+              onPress={() => setProofModalVisible(true)}
+            >
+              <Text style={[styles.sendProofBtnText, { color: colors.primaryForeground }]}>
+                Enviar
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Proof review: buyer sees this when proof_sent */}
+        {isBuyer && status === "proof_sent" && (
+          <ProofSentSection
+            negotiation={negotiation}
+            colors={colors}
+            onConfirm={handleConfirmDelivery}
+            onDispute={() => setDisputeModalVisible(true)}
+          />
+        )}
+
+        {/* Seller accept/reject: seller sees when pending_acceptance */}
+        {isSeller && status === "pending_acceptance" && (
+          <View style={[styles.sellerJudgeCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+              Responder à negociação
+            </Text>
+            <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+              Você tem até 5 minutos para aceitar ou rejeitar esta proposta.
+            </Text>
+            <View style={styles.judgeActions}>
+              <TouchableOpacity
+                style={[styles.judgeBtn, { backgroundColor: "#EF444420", borderColor: "#EF4444", borderWidth: 1 }]}
+                onPress={handleReject}
+                disabled={rejecting}
+              >
+                {rejecting ? (
+                  <ActivityIndicator size="small" color="#EF4444" />
+                ) : (
+                  <Text style={[styles.judgeBtnText, { color: "#EF4444" }]}>Rejeitar</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.judgeBtn, { backgroundColor: colors.primary, flex: 1.4 }]}
+                onPress={handleAccept}
+                disabled={accepting}
+              >
+                {accepting ? (
+                  <ActivityIndicator size="small" color={colors.primaryForeground} />
+                ) : (
+                  <Text style={[styles.judgeBtnText, { color: colors.primaryForeground }]}>Aceitar</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* Completed state */}
+        {(status === "completed" || status === "confirmed") && (
+          <View style={[styles.completedCard, { backgroundColor: "#10B98120", borderColor: "#10B981" }]}>
+            <Feather name="award" size={28} color="#10B981" />
+            <Text style={[styles.completedTitle, { color: "#10B981" }]}>
+              {status === "completed" ? "Negociação concluída!" : "Entrega confirmada!"}
+            </Text>
+            <Text style={[styles.completedSub, { color: "#10B981CC" }]}>
+              {isSeller
+                ? "O pagamento foi liberado para você. Obrigado!"
+                : "Obrigado pela compra! Não esqueça de avaliar o vendedor."}
+            </Text>
+          </View>
+        )}
+
+        {/* Disputed state */}
+        {status === "disputed" && (
+          <View style={[styles.disputedCard, { backgroundColor: "#EF444420", borderColor: "#EF4444" }]}>
+            <Feather name="alert-circle" size={24} color="#EF4444" />
+            <Text style={[styles.disputedTitle, { color: "#EF4444" }]}>Disputa aberta</Text>
+            <Text style={[styles.disputedSub, { color: "#EF4444CC" }]}>
+              Nossa equipe está analisando. Você será notificado com a decisão em até 48h.
+            </Text>
+          </View>
+        )}
+
+        {/* Cancel button (buyer can cancel if pending_acceptance or accepted) */}
+        {isBuyer && (status === "pending_acceptance" || status === "accepted") && (
+          <TouchableOpacity
+            style={[styles.cancelBtn, { borderColor: colors.border }]}
+            onPress={handleCancel}
+            disabled={cancelling}
+          >
+            {cancelling ? (
+              <ActivityIndicator size="small" color={colors.mutedForeground} />
+            ) : (
+              <Text style={[styles.cancelBtnText, { color: colors.mutedForeground }]}>
+                Cancelar negociação
+              </Text>
+            )}
+          </TouchableOpacity>
+        )}
+
+        {/* Chat button — always visible for active negotiations */}
+        {!["cancelled", "dispute_resolved"].includes(status) && (
+          <TouchableOpacity
+            style={[styles.chatBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+            onPress={() => router.push(`/chat/${id}` as any)}
+          >
+            <Feather name="message-circle" size={18} color={colors.primary} />
+            <Text style={[styles.chatBtnText, { color: colors.primary }]}>
+              Abrir Chat da Negociação
+            </Text>
+            <Feather name="chevron-right" size={16} color={colors.primary} />
+          </TouchableOpacity>
+        )}
+
+        {/* Participants */}
+        <View style={[styles.participantsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Participantes</Text>
+          {[
+            { label: "Comprador", person: negotiation.buyer, icon: "shopping-cart" as const },
+            { label: "Vendedor", person: negotiation.seller, icon: "package" as const },
+          ].map(({ label, person, icon }) => (
+            <View key={label} style={styles.participantRow}>
+              <View style={[styles.participantAvatar, { backgroundColor: colors.secondary }]}>
+                <Feather name={icon} size={14} color={colors.mutedForeground} />
+              </View>
+              <View>
+                <Text style={[styles.participantLabel, { color: colors.mutedForeground }]}>{label}</Text>
+                <Text style={[styles.participantName, { color: colors.foreground }]}>
+                  {person?.name ?? "—"}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+
+        {/* Timestamps */}
+        <View style={[styles.datesCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Histórico</Text>
+          {[
+            { label: "Iniciado em", ts: negotiation.createdAt },
+            { label: "Aceito em", ts: negotiation.acceptedAt },
+            { label: "Pago em", ts: negotiation.paidAt },
+            { label: "Prova enviada em", ts: negotiation.proofSentAt },
+            { label: "Confirmado em", ts: negotiation.confirmedAt },
+            { label: "Concluído em", ts: negotiation.completedAt },
+            { label: "Cancelado em", ts: negotiation.cancelledAt },
+          ]
+            .filter((d) => !!d.ts)
+            .map(({ label, ts }) => (
+              <View key={label} style={styles.dateRow}>
+                <Text style={[styles.dateLabel, { color: colors.mutedForeground }]}>{label}</Text>
+                <Text style={[styles.dateValue, { color: colors.foreground }]}>
+                  {new Date(ts!).toLocaleString("pt-BR")}
+                </Text>
+              </View>
+            ))}
+        </View>
+      </ScrollView>
+
+      {/* ─── Modals ─── */}
+      <DisputeModal
+        visible={disputeModalVisible}
+        onClose={() => setDisputeModalVisible(false)}
+        onSubmit={handleDisputeSubmit}
+        colors={colors}
+      />
+      <ProofUploadModal
+        visible={proofModalVisible}
+        onClose={() => setProofModalVisible(false)}
+        onSubmit={handleProofSubmit}
+        colors={colors}
+        loading={proofLoading || sendingProof}
+      />
+    </>
+  );
+}
+
+// ─── Styles ───────────────────────────────────────────────────────────────────
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  content: { paddingHorizontal: 16, gap: 16 },
+  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center", gap: 16 },
+  errorText: { fontSize: 16, fontFamily: "DMSans_400Regular" },
+  backLink: { fontSize: 15, fontFamily: "DMSans_600SemiBold" },
+
+  headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  backBtn: { width: 40, height: 40, borderRadius: 12, justifyContent: "center", alignItems: "center" },
+  refreshBtn: { width: 40, height: 40, borderRadius: 12, justifyContent: "center", alignItems: "center" },
+  headerCenter: { flex: 1 },
+  headerTitle: { fontSize: 20, fontFamily: "Syne_700Bold" },
+  headerSub: { fontSize: 12, fontFamily: "DMSans_400Regular" },
+
+  statusBanner: {
+    borderRadius: 16,
+    padding: 20,
+    alignItems: "center",
+    gap: 8,
+  },
+  statusBannerLabel: { fontSize: 17, fontFamily: "Syne_700Bold", textAlign: "center" },
+  statusBannerDesc: { fontSize: 13, fontFamily: "DMSans_400Regular", textAlign: "center", lineHeight: 20 },
+
+  listingCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
+  },
+  listingTitle: { fontSize: 14, fontFamily: "DMSans_600SemiBold", lineHeight: 20 },
+  listingCode: { fontSize: 12, fontFamily: "DMSans_400Regular" },
+
+  timelineCard: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 0 },
+  timelineRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  timelineLeft: { alignItems: "center", width: 28 },
+  timelineDot: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  timelineLine: { width: 2, flex: 1, minHeight: 20, marginVertical: 2 },
+  timelineLabel: { fontSize: 14, lineHeight: 28 },
+
+  amountCard: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 10 },
+  amountRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  amountDivider: { height: 1 },
+  amountLabel: { fontSize: 13, fontFamily: "DMSans_400Regular" },
+  amountValue: { fontSize: 14, fontFamily: "DMSans_500Medium" },
+  amountTotal: { fontSize: 18, fontFamily: "Syne_700Bold" },
+  sectionTitle: { fontSize: 15, fontFamily: "DMSans_600SemiBold" },
+
+  pixCard: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 12 },
+  pixHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
+  pixHint: { fontSize: 13, fontFamily: "DMSans_400Regular", lineHeight: 20 },
+  qrContainer: { alignItems: "center", gap: 8, paddingVertical: 8 },
+  qrImage: { width: 200, height: 200, borderRadius: 8 },
+  qrHint: { fontSize: 12, fontFamily: "DMSans_400Regular" },
+  pixDivider: { height: 1, alignItems: "center", justifyContent: "center", marginVertical: 4 },
+  pixDividerText: { fontSize: 11, fontFamily: "DMSans_400Regular", paddingHorizontal: 10, position: "absolute" },
+  pixCodeBox: {
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 12,
+  },
+  pixCode: { fontSize: 12, fontFamily: "DMSans_400Regular", lineHeight: 18 },
+  pixNoCode: {
+    flexDirection: "row",
+    gap: 10,
+    padding: 12,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  copyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    borderRadius: 12,
+    gap: 8,
+  },
+  copyBtnText: { fontSize: 14, fontFamily: "DMSans_600SemiBold" },
+  pixExpiry: { fontSize: 12, fontFamily: "DMSans_400Regular", textAlign: "center" },
+  confirmPixBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 14,
+    borderRadius: 12,
+    gap: 8,
+  },
+  confirmPixBtnText: { fontSize: 15, fontFamily: "DMSans_600SemiBold" },
+
+  proofCard: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 12 },
+  proofImage: { width: "100%", height: 200, borderRadius: 12, borderWidth: 1 },
+  proofActions: { flexDirection: "row", gap: 10 },
+  proofBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    borderRadius: 12,
+    gap: 6,
+  },
+  proofBtnText: { fontSize: 13, fontFamily: "DMSans_600SemiBold" },
+
+  sellerActionCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 16,
+    gap: 12,
+  },
+  sendProofBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  sendProofBtnText: { fontSize: 13, fontFamily: "DMSans_600SemiBold" },
+
+  sellerJudgeCard: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 12 },
+  judgeActions: { flexDirection: "row", gap: 10 },
+  judgeBtn: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 14,
+    borderRadius: 12,
+  },
+  judgeBtnText: { fontSize: 14, fontFamily: "DMSans_600SemiBold" },
+
+  completedCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 20,
+    alignItems: "center",
+    gap: 8,
+  },
+  completedTitle: { fontSize: 18, fontFamily: "Syne_700Bold" },
+  completedSub: { fontSize: 13, fontFamily: "DMSans_400Regular", textAlign: "center", lineHeight: 20 },
+
+  disputedCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 20,
+    alignItems: "center",
+    gap: 8,
+  },
+  disputedTitle: { fontSize: 16, fontFamily: "Syne_700Bold" },
+  disputedSub: { fontSize: 13, fontFamily: "DMSans_400Regular", textAlign: "center", lineHeight: 20 },
+
+  cancelBtn: {
+    alignItems: "center",
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  cancelBtnText: { fontSize: 14, fontFamily: "DMSans_500Medium" },
+
+  chatBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    gap: 8,
+  },
+  chatBtnText: { flex: 1, fontSize: 14, fontFamily: "DMSans_600SemiBold" },
+
+  participantsCard: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 12 },
+  participantRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  participantAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  participantLabel: { fontSize: 11, fontFamily: "DMSans_400Regular" },
+  participantName: { fontSize: 14, fontFamily: "DMSans_600SemiBold" },
+
+  datesCard: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 8 },
+  dateRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  dateLabel: { fontSize: 12, fontFamily: "DMSans_400Regular" },
+  dateValue: { fontSize: 12, fontFamily: "DMSans_500Medium" },
+
+  // Modal styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "#00000080",
+    justifyContent: "flex-end",
+  },
+  modalSheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    gap: 16,
+  },
+  modalHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#6B728060",
+    alignSelf: "center",
+    marginBottom: 4,
+  },
+  modalTitle: { fontSize: 18, fontFamily: "Syne_700Bold" },
+  modalSubtitle: { fontSize: 13, fontFamily: "DMSans_400Regular", lineHeight: 20 },
+  reasonInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 14,
+    minHeight: 100,
+  },
+  reasonText: { fontSize: 14, fontFamily: "DMSans_400Regular", lineHeight: 22 },
+  modalActions: { flexDirection: "row", gap: 10, paddingBottom: 8 },
+  modalCancelBtn: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  modalCancelText: { fontSize: 14, fontFamily: "DMSans_600SemiBold" },
+  modalSubmitBtn: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 14,
+    borderRadius: 12,
+  },
+  modalSubmitText: { fontSize: 14, fontFamily: "DMSans_600SemiBold", color: "#fff" },
+
+  proofPreviewContainer: { alignItems: "center", gap: 10 },
+  proofPreview: { width: "100%", height: 180, borderRadius: 12, borderWidth: 2 },
+  changeBtn: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  changeBtnText: { fontSize: 13, fontFamily: "DMSans_500Medium" },
+  photoOptions: { flexDirection: "row", gap: 12 },
+  photoOptionBtn: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 20,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 8,
+  },
+  photoOptionText: { fontSize: 13, fontFamily: "DMSans_600SemiBold" },
+});

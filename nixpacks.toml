@@ -1,0 +1,5 @@
+[phases.install]
+cmds = ["NODE_ENV=development pnpm install --no-frozen-lockfile"]
+
+[phases.build]
+cmds = ["NODE_ENV=development pnpm install --no-frozen-lockfile && pnpm --filter @workspace/api-server build"]

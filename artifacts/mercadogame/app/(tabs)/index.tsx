@@ -1,0 +1,733 @@
+import React, { useState, useCallback, useRef } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  TouchableOpacity,
+  TextInput,
+  Platform,
+  ActivityIndicator,
+  Image,
+  Modal,
+  ScrollView,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Feather } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { useColors } from "@/hooks/useColors";
+import { useGetListings, useGetGames } from "@workspace/api-client-react";
+
+type Category = "all" | "car" | "property" | "kk";
+type SortBy = "newest" | "price_asc" | "price_desc" | "featured";
+
+const CATEGORIES: { key: Category; label: string; icon: string }[] = [
+  { key: "all", label: "Tudo", icon: "grid" },
+  { key: "car", label: "Carros", icon: "truck" },
+  { key: "property", label: "Imóveis", icon: "home" },
+  { key: "kk", label: "KK", icon: "dollar-sign" },
+];
+
+const SORT_OPTIONS: { key: SortBy; label: string }[] = [
+  { key: "newest", label: "Mais recentes" },
+  { key: "price_asc", label: "Menor preço" },
+  { key: "price_desc", label: "Maior preço" },
+  { key: "featured", label: "Destaques" },
+];
+
+const PAGE_SIZE = 20;
+
+export default function MarketplaceScreen() {
+  const insets = useSafeAreaInsets();
+  const colors = useColors();
+  const router = useRouter();
+
+  // Search & filters
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState<Category>("all");
+  const [filterModal, setFilterModal] = useState(false);
+
+  // Filter form (inside modal)
+  const [draftSort, setDraftSort] = useState<SortBy>("newest");
+  const [draftMinPrice, setDraftMinPrice] = useState("");
+  const [draftMaxPrice, setDraftMaxPrice] = useState("");
+  const [draftGameId, setDraftGameId] = useState<string>("");
+
+  // Applied filters
+  const [sortBy, setSortBy] = useState<SortBy>("newest");
+  const [minPrice, setMinPrice] = useState<number | undefined>();
+  const [maxPrice, setMaxPrice] = useState<number | undefined>();
+  const [gameId, setGameId] = useState<string>("");
+
+  // Pagination
+  const [page, setPage] = useState(0);
+  const [allListings, setAllListings] = useState<any[]>([]);
+  const [hasMore, setHasMore] = useState(true);
+  const loadingMore = useRef(false);
+
+  const { data: gamesData } = useGetGames();
+  const games = gamesData?.games ?? [];
+
+  const { data, isLoading, isFetching, refetch } = useGetListings(
+    {
+      category: category !== "all" ? category : undefined,
+      search: search || undefined,
+      sortBy,
+      minPrice,
+      maxPrice,
+      gameId: gameId ? Number(gameId) : undefined,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    },
+    {
+      query: {
+        onSuccess: (newData: any) => {
+          const incoming = newData?.listings ?? [];
+          if (page === 0) {
+            setAllListings(incoming);
+          } else {
+            setAllListings((prev) => [...prev, ...incoming]);
+          }
+          setHasMore(incoming.length === PAGE_SIZE);
+          loadingMore.current = false;
+        },
+      },
+    }
+  );
+
+  const listings = allListings.length > 0 ? allListings : (data?.listings ?? []);
+
+  // Reset pagination when filters change
+  const applyFilters = () => {
+    setSortBy(draftSort);
+    setMinPrice(draftMinPrice ? Number(draftMinPrice) : undefined);
+    setMaxPrice(draftMaxPrice ? Number(draftMaxPrice) : undefined);
+    setGameId(draftGameId);
+    setPage(0);
+    setAllListings([]);
+    setHasMore(true);
+    setFilterModal(false);
+  };
+
+  const clearFilters = () => {
+    setDraftSort("newest");
+    setDraftMinPrice("");
+    setDraftMaxPrice("");
+    setDraftGameId("");
+    setSortBy("newest");
+    setMinPrice(undefined);
+    setMaxPrice(undefined);
+    setGameId("");
+    setPage(0);
+    setAllListings([]);
+    setHasMore(true);
+    setFilterModal(false);
+  };
+
+  const handleCategoryChange = (cat: Category) => {
+    setCategory(cat);
+    setPage(0);
+    setAllListings([]);
+    setHasMore(true);
+  };
+
+  const handleSearch = useCallback((text: string) => {
+    setSearch(text);
+    setPage(0);
+    setAllListings([]);
+    setHasMore(true);
+  }, []);
+
+  const handleLoadMore = () => {
+    if (loadingMore.current || !hasMore || isFetching) return;
+    loadingMore.current = true;
+    setPage((p) => p + 1);
+  };
+
+  const handleRefresh = () => {
+    setPage(0);
+    setAllListings([]);
+    setHasMore(true);
+    refetch();
+  };
+
+  const hasActiveFilters =
+    sortBy !== "newest" || minPrice !== undefined || maxPrice !== undefined || gameId !== "";
+
+  function formatPrice(price: number): string {
+    return `R$ ${price.toLocaleString("pt-BR")}`;
+  }
+
+  function getCategoryLabel(cat: string): string {
+    switch (cat) {
+      case "car": return "Carro";
+      case "property": return "Imóvel";
+      case "kk": return "KK";
+      default: return cat;
+    }
+  }
+
+  const paddingBottom = insets.bottom + (Platform.OS === "web" ? 84 : 80);
+  const paddingTop = insets.top + (Platform.OS === "web" ? 67 : 0);
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: paddingTop + 16,
+            backgroundColor: colors.background,
+            borderBottomColor: colors.border,
+          },
+        ]}
+      >
+        <View style={styles.headerTop}>
+          <Text style={[styles.headerTitle, { color: colors.foreground }]}>
+            Marketplace
+          </Text>
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={[styles.actionBtn, { backgroundColor: colors.secondary }]}
+              onPress={() => router.push("/negotiations" as any)}
+            >
+              <Feather name="repeat" size={18} color={colors.foreground} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.actionBtn, { backgroundColor: colors.secondary }]}
+              onPress={() => router.push("/my-listings" as any)}
+            >
+              <Feather name="list" size={18} color={colors.foreground} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.actionBtn,
+                {
+                  backgroundColor: hasActiveFilters ? colors.primary : colors.secondary,
+                },
+              ]}
+              onPress={() => {
+                setDraftSort(sortBy);
+                setDraftMinPrice(minPrice ? String(minPrice) : "");
+                setDraftMaxPrice(maxPrice ? String(maxPrice) : "");
+                setDraftGameId(gameId);
+                setFilterModal(true);
+              }}
+            >
+              <Feather
+                name="sliders"
+                size={18}
+                color={hasActiveFilters ? "#fff" : colors.foreground}
+              />
+              {hasActiveFilters && (
+                <View style={[styles.filterDot, { backgroundColor: colors.accent }]} />
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Search */}
+        <View style={[styles.searchBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Feather name="search" size={16} color={colors.mutedForeground} />
+          <TextInput
+            style={[styles.searchInput, { color: colors.foreground }]}
+            placeholder="Buscar anúncios..."
+            placeholderTextColor={colors.mutedForeground}
+            value={search}
+            onChangeText={handleSearch}
+            returnKeyType="search"
+          />
+          {search.length > 0 && (
+            <TouchableOpacity onPress={() => handleSearch("")}>
+              <Feather name="x" size={16} color={colors.mutedForeground} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Category filter */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoriesScroll}>
+          <View style={styles.categories}>
+            {CATEGORIES.map((cat) => (
+              <TouchableOpacity
+                key={cat.key}
+                style={[
+                  styles.categoryBtn,
+                  {
+                    backgroundColor: category === cat.key ? colors.primary : colors.secondary,
+                    borderColor: category === cat.key ? colors.primary : colors.border,
+                  },
+                ]}
+                onPress={() => handleCategoryChange(cat.key)}
+              >
+                <Feather
+                  name={cat.icon as "grid"}
+                  size={14}
+                  color={category === cat.key ? "#fff" : colors.mutedForeground}
+                />
+                <Text
+                  style={[
+                    styles.categoryLabel,
+                    { color: category === cat.key ? "#fff" : colors.mutedForeground },
+                  ]}
+                >
+                  {cat.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </ScrollView>
+      </View>
+
+      {/* Listings */}
+      {isLoading && page === 0 ? (
+        <View style={styles.loader}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : listings.length === 0 ? (
+        <View style={styles.emptyState}>
+          <Feather name="shopping-bag" size={48} color={colors.mutedForeground} />
+          <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+            Nenhum anúncio encontrado
+          </Text>
+          <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
+            Tente ajustar os filtros
+          </Text>
+        </View>
+      ) : (
+        <FlatList
+          data={listings}
+          keyExtractor={(item, index) => `${item.id}-${index}`}
+          contentContainerStyle={[styles.listContent, { paddingBottom }]}
+          onRefresh={handleRefresh}
+          refreshing={isLoading && page === 0}
+          numColumns={2}
+          columnWrapperStyle={styles.row}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            isFetching && page > 0 ? (
+              <View style={styles.footerLoader}>
+                <ActivityIndicator size="small" color={colors.primary} />
+              </View>
+            ) : !hasMore && listings.length > 0 ? (
+              <Text style={[styles.footerEnd, { color: colors.mutedForeground }]}>
+                Todos os anúncios carregados
+              </Text>
+            ) : null
+          }
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              style={[
+                styles.listingCard,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: item.isFeatured ? colors.accent : colors.border,
+                  borderWidth: item.isFeatured ? 1.5 : 1,
+                },
+              ]}
+              onPress={() => router.push(`/listing/${item.id}` as never)}
+              activeOpacity={0.85}
+            >
+              {/* Photo */}
+              <View style={[styles.cardPhoto, { backgroundColor: colors.secondary }]}>
+                {item.photos?.[0] ? (
+                  <Image
+                    source={{ uri: item.photos[0] }}
+                    style={styles.cardPhotoImage}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <Feather name="image" size={24} color={colors.mutedForeground} />
+                )}
+
+                {/* Featured badge */}
+                {item.isFeatured && (
+                  <View style={[styles.featuredBadge, { backgroundColor: colors.accent }]}>
+                    <Feather name="zap" size={10} color="#fff" />
+                    <Text style={styles.featuredText}>Destaque</Text>
+                  </View>
+                )}
+
+                {/* Online dot */}
+                {item.sellerIsOnline && (
+                  <View style={[styles.onlineDot, { backgroundColor: colors.online, borderColor: colors.card }]} />
+                )}
+              </View>
+
+              <View style={styles.cardBody}>
+                <View style={[styles.categoryBadge, { backgroundColor: colors.secondary }]}>
+                  <Text style={[styles.categoryBadgeText, { color: colors.mutedForeground }]}>
+                    {getCategoryLabel(item.category)}
+                  </Text>
+                </View>
+                <Text style={[styles.cardTitle, { color: colors.foreground }]} numberOfLines={2}>
+                  {item.title}
+                </Text>
+                <Text style={[styles.cardPrice, { color: colors.primary }]}>
+                  {formatPrice(item.price)}
+                </Text>
+                <Text style={[styles.cardCode, { color: colors.mutedForeground }]}>
+                  {item.listingCode}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+        />
+      )}
+
+      {/* FAB - Criar anúncio */}
+      <TouchableOpacity
+        style={[
+          styles.fab,
+          {
+            backgroundColor: colors.primary,
+            bottom: paddingBottom + 16,
+          },
+        ]}
+        onPress={() => router.push("/listing/create" as never)}
+      >
+        <Feather name="plus" size={24} color="#fff" />
+      </TouchableOpacity>
+
+      {/* ─── Filter bottom sheet ─── */}
+      <Modal visible={filterModal} transparent animationType="slide">
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setFilterModal(false)}
+        />
+        <View
+          style={[
+            styles.filterSheet,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.sheetHandle}>
+            <View style={[styles.handleBar, { backgroundColor: colors.border }]} />
+          </View>
+
+          <Text style={[styles.sheetTitle, { color: colors.foreground }]}>Filtros</Text>
+
+          {/* Sort */}
+          <Text style={[styles.filterLabel, { color: colors.mutedForeground }]}>Ordenar por</Text>
+          <View style={styles.sortGrid}>
+            {SORT_OPTIONS.map((opt) => (
+              <TouchableOpacity
+                key={opt.key}
+                style={[
+                  styles.sortBtn,
+                  {
+                    backgroundColor: draftSort === opt.key ? colors.primary : colors.secondary,
+                    borderColor: draftSort === opt.key ? colors.primary : colors.border,
+                  },
+                ]}
+                onPress={() => setDraftSort(opt.key)}
+              >
+                <Text
+                  style={[
+                    styles.sortBtnText,
+                    { color: draftSort === opt.key ? "#fff" : colors.mutedForeground },
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {/* Price range */}
+          <Text style={[styles.filterLabel, { color: colors.mutedForeground }]}>Faixa de preço (R$)</Text>
+          <View style={styles.priceRow}>
+            <View style={[styles.priceInput, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+              <Text style={[styles.priceSymbol, { color: colors.mutedForeground }]}>R$</Text>
+              <TextInput
+                style={[styles.priceField, { color: colors.foreground }]}
+                placeholder="Mín"
+                placeholderTextColor={colors.mutedForeground}
+                keyboardType="numeric"
+                value={draftMinPrice}
+                onChangeText={setDraftMinPrice}
+              />
+            </View>
+            <Text style={[styles.priceDash, { color: colors.mutedForeground }]}>—</Text>
+            <View style={[styles.priceInput, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+              <Text style={[styles.priceSymbol, { color: colors.mutedForeground }]}>R$</Text>
+              <TextInput
+                style={[styles.priceField, { color: colors.foreground }]}
+                placeholder="Máx"
+                placeholderTextColor={colors.mutedForeground}
+                keyboardType="numeric"
+                value={draftMaxPrice}
+                onChangeText={setDraftMaxPrice}
+              />
+            </View>
+          </View>
+
+          {/* Game filter */}
+          {games.length > 0 && (
+            <>
+              <Text style={[styles.filterLabel, { color: colors.mutedForeground }]}>Jogo</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={styles.gameRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.gameChip,
+                      {
+                        backgroundColor: draftGameId === "" ? colors.primary : colors.secondary,
+                        borderColor: draftGameId === "" ? colors.primary : colors.border,
+                      },
+                    ]}
+                    onPress={() => setDraftGameId("")}
+                  >
+                    <Text style={[styles.gameChipText, { color: draftGameId === "" ? "#fff" : colors.mutedForeground }]}>
+                      Todos
+                    </Text>
+                  </TouchableOpacity>
+                  {games.map((g: any) => (
+                    <TouchableOpacity
+                      key={g.id}
+                      style={[
+                        styles.gameChip,
+                        {
+                          backgroundColor: draftGameId === String(g.id) ? colors.primary : colors.secondary,
+                          borderColor: draftGameId === String(g.id) ? colors.primary : colors.border,
+                        },
+                      ]}
+                      onPress={() => setDraftGameId(String(g.id))}
+                    >
+                      <Text style={[styles.gameChipText, { color: draftGameId === String(g.id) ? "#fff" : colors.mutedForeground }]}>
+                        {g.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
+            </>
+          )}
+
+          {/* Actions */}
+          <View style={[styles.sheetActions, { paddingBottom: insets.bottom + 8 }]}>
+            <TouchableOpacity
+              style={[styles.clearBtn, { borderColor: colors.border }]}
+              onPress={clearFilters}
+            >
+              <Text style={[styles.clearBtnText, { color: colors.foreground }]}>Limpar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.applyBtn, { backgroundColor: colors.primary }]}
+              onPress={applyFilters}
+            >
+              <Text style={styles.applyBtnText}>Aplicar filtros</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  headerTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  headerTitle: {
+    fontSize: 24,
+    fontFamily: "Syne_700Bold",
+  },
+  headerActions: { flexDirection: "row", gap: 8 },
+  actionBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  filterDot: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  searchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+    marginBottom: 12,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: "DMSans_400Regular",
+  },
+  categoriesScroll: { marginBottom: 0 },
+  categories: {
+    flexDirection: "row",
+    gap: 8,
+    paddingBottom: 2,
+  },
+  categoryBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    gap: 5,
+  },
+  categoryLabel: {
+    fontSize: 13,
+    fontFamily: "DMSans_500Medium",
+  },
+  loader: { flex: 1, justifyContent: "center", alignItems: "center" },
+  emptyState: { flex: 1, justifyContent: "center", alignItems: "center", gap: 12, padding: 40 },
+  emptyTitle: { fontSize: 17, fontFamily: "DMSans_600SemiBold" },
+  emptySubtitle: { fontSize: 14, fontFamily: "DMSans_400Regular" },
+  listContent: { paddingHorizontal: 8, paddingTop: 12 },
+  row: { gap: 0 },
+  footerLoader: { alignItems: "center", paddingVertical: 20 },
+  footerEnd: { textAlign: "center", fontSize: 12, fontFamily: "DMSans_400Regular", paddingVertical: 16 },
+  listingCard: {
+    flex: 1,
+    margin: 6,
+    borderRadius: 14,
+    overflow: "hidden",
+  },
+  cardPhoto: {
+    height: 130,
+    justifyContent: "center",
+    alignItems: "center",
+    position: "relative",
+  },
+  cardPhotoImage: {
+    width: "100%",
+    height: "100%",
+    position: "absolute",
+    top: 0,
+    left: 0,
+  },
+  featuredBadge: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+    gap: 3,
+  },
+  featuredText: { fontSize: 10, fontFamily: "DMSans_600SemiBold", color: "#fff" },
+  onlineDot: {
+    position: "absolute",
+    bottom: 8,
+    left: 8,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 2,
+  },
+  cardBody: { padding: 10, gap: 4 },
+  categoryBadge: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  categoryBadgeText: { fontSize: 10, fontFamily: "DMSans_500Medium" },
+  cardTitle: { fontSize: 13, fontFamily: "DMSans_600SemiBold", lineHeight: 18 },
+  cardPrice: { fontSize: 15, fontFamily: "Syne_700Bold" },
+  cardCode: { fontSize: 10, fontFamily: "DMSans_400Regular" },
+  fab: {
+    position: "absolute",
+    right: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    justifyContent: "center",
+    alignItems: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  // Filter sheet
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+  },
+  filterSheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    gap: 14,
+  },
+  sheetHandle: { alignItems: "center", marginBottom: 4 },
+  handleBar: { width: 40, height: 4, borderRadius: 2 },
+  sheetTitle: { fontSize: 18, fontFamily: "Syne_700Bold" },
+  filterLabel: { fontSize: 12, fontFamily: "DMSans_600SemiBold", textTransform: "uppercase", letterSpacing: 0.5 },
+  sortGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  sortBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  sortBtnText: { fontSize: 13, fontFamily: "DMSans_500Medium" },
+  priceRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  priceInput: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  priceSymbol: { fontSize: 14, fontFamily: "DMSans_600SemiBold" },
+  priceField: { flex: 1, fontSize: 14, fontFamily: "DMSans_400Regular" },
+  priceDash: { fontSize: 16, fontFamily: "DMSans_400Regular" },
+  gameRow: { flexDirection: "row", gap: 8, paddingBottom: 4 },
+  gameChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  gameChipText: { fontSize: 13, fontFamily: "DMSans_500Medium" },
+  sheetActions: { flexDirection: "row", gap: 10, paddingTop: 4 },
+  clearBtn: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  clearBtnText: { fontSize: 15, fontFamily: "DMSans_500Medium" },
+  applyBtn: {
+    flex: 2,
+    alignItems: "center",
+    paddingVertical: 14,
+    borderRadius: 12,
+  },
+  applyBtnText: { fontSize: 15, fontFamily: "DMSans_600SemiBold", color: "#fff" },
+});

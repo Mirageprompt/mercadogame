@@ -1,0 +1,7 @@
+# Ignora arquivos desnecessários no deploy Railway
+artifacts/mercadogame/
+node_modules/
+.git/
+*.log
+*.tmp
+artifacts/api-server/dist/

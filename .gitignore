@@ -1,0 +1,82 @@
+# ============================================================
+# MercadoGame — .gitignore
+# ============================================================
+
+# --- Dependencias ---
+node_modules/
+.pnp
+.pnp.js
+
+# --- Build outputs ---
+dist/
+build/
+out/
+.next/
+.expo/
+.turbo/
+*.tsbuildinfo
+
+# --- Variaveis de ambiente (NUNCA commitar) ---
+.env
+.env.*
+!.env.example
+.env.local
+.env.development
+.env.production
+.env.staging
+
+# --- Arquivos de credenciais ---
+*.pem
+*.key
+*.p12
+*.pfx
+service-account.json
+service-account*.json
+*-service-account.json
+firebase-adminsdk*.json
+gcp-credentials*.json
+credentials.json
+
+# --- Scripts de deploy com credenciais ---
+deploy-railway.ps1
+deploy-*.ps1
+deploy-*.sh
+
+# --- Logs ---
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- IDEs ---
+.vscode/
+.idea/
+
+# --- Testing ---
+coverage/
+.nyc_output/
+
+# --- Replit / ambiente Linux ---
+.replit
+.replitignore
+.replit-artifact/
+.local/
+.config/
+.npm/
+
+# --- pnpm store global ---
+.pnpm-store/
+.pnpm/
+
+# --- Agents / IA (nao commitar metadados de ferramentas) ---
+.agents/
+
+# --- Misc ---
+.cache/
+*.tgz

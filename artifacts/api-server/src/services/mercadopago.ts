@@ -1,0 +1,119 @@
+import { MercadoPagoConfig, Payment } from "mercadopago";
+import { createHmac } from "crypto";
+
+// ─── Client ───────────────────────────────────────────────────────────────────
+
+const accessToken = process.env["MP_ACCESS_TOKEN"];
+if (!accessToken) {
+  console.warn("[MercadoPago] MP_ACCESS_TOKEN não configurado — PIX real desabilitado");
+}
+
+const client = accessToken
+  ? new MercadoPagoConfig({ accessToken, options: { timeout: 10000 } })
+  : null;
+
+// ─── Criar pagamento PIX ──────────────────────────────────────────────────────
+
+export interface PixPaymentResult {
+  paymentId: string;
+  qrCodeBase64: string | null;
+  copyPaste: string;
+  expiresAt: Date;
+}
+
+export async function createPixPayment(params: {
+  negotiationId: string;
+  amount: number;
+  description: string;
+  buyerCpf: string;
+  buyerName: string;
+}): Promise<PixPaymentResult> {
+  const { negotiationId, amount, description, buyerCpf, buyerName } = params;
+
+  if (!client) {
+    throw new Error("Mercado Pago não configurado (MP_ACCESS_TOKEN ausente)");
+  }
+
+  const notificationUrl = process.env["MP_NOTIFICATION_URL"];
+  const paymentApi = new Payment(client);
+
+  const cleanCpf = buyerCpf.replace(/\D/g, "");
+  const payerEmail = `user.${cleanCpf}@mercadogame.com`;
+
+  const result = await paymentApi.create({
+    body: {
+      transaction_amount: amount,
+      description,
+      payment_method_id: "pix",
+      payer: {
+        email: payerEmail,
+        first_name: buyerName.split(" ")[0] ?? buyerName,
+        last_name: buyerName.split(" ").slice(1).join(" ") || "MercadoGame",
+        identification: {
+          type: "CPF",
+          number: cleanCpf,
+        },
+      },
+      external_reference: negotiationId,
+      // PIX expira em 30 minutos
+      date_of_expiration: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      ...(notificationUrl ? { notification_url: notificationUrl } : {}),
+    },
+    requestOptions: {
+      idempotencyKey: `neg-${negotiationId}`,
+    },
+  });
+
+  const txData = (result as any).point_of_interaction?.transaction_data;
+  const copyPaste: string = txData?.qr_code ?? "";
+  const qrCodeBase64: string | null = txData?.qr_code_base64 ?? null;
+  const expiresAt =
+    (result as any).date_of_expiration
+      ? new Date((result as any).date_of_expiration)
+      : new Date(Date.now() + 30 * 60 * 1000);
+
+  return {
+    paymentId: String(result.id),
+    qrCodeBase64,
+    copyPaste,
+    expiresAt,
+  };
+}
+
+// ─── Buscar pagamento por ID ──────────────────────────────────────────────────
+
+export async function getPaymentById(paymentId: string) {
+  if (!client) throw new Error("Mercado Pago não configurado");
+  const paymentApi = new Payment(client);
+  return paymentApi.get({ id: paymentId });
+}
+
+// ─── Verificar assinatura do webhook ─────────────────────────────────────────
+// Formato do header X-Signature: ts=<timestamp>,v1=<hash>
+
+export function verifyWebhookSignature(params: {
+  rawBody: string;
+  xSignature: string | undefined;
+  xRequestId: string | undefined;
+  dataId: string;
+}): boolean {
+  const secret = process.env["MP_WEBHOOK_SECRET"];
+  if (!secret) return true; // sem secret configurado, aceita tudo (dev)
+
+  const { xSignature, xRequestId, dataId } = params;
+  if (!xSignature) return false;
+
+  const parts = Object.fromEntries(
+    xSignature.split(",").map((p) => p.split("=")),
+  ) as Record<string, string>;
+
+  const ts = parts["ts"];
+  const v1 = parts["v1"];
+  if (!ts || !v1) return false;
+
+  // Manifesto: id:[dataId];request-id:[xRequestId];ts:[ts];
+  const manifest = `id:${dataId};${xRequestId ? `request-id:${xRequestId};` : ""}ts:${ts};`;
+  const expected = createHmac("sha256", secret).update(manifest).digest("hex");
+
+  return expected === v1;
+}
