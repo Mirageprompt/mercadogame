@@ -7,6 +7,7 @@ import {
   ScrollView,
   Alert,
   Platform,
+  Clipboard,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -50,15 +51,22 @@ export default function ProfileScreen() {
   const isPremium = user?.premiumUntil ? new Date(user.premiumUntil) > new Date() : false;
 
   const menuItems = [
-    { icon: "shopping-bag", label: "Meus anúncios", onPress: () => {} },
-    { icon: "repeat", label: "Minhas negociações", onPress: () => {} },
-    { icon: "star", label: "Avaliações recebidas", onPress: () => {} },
-    { icon: "zap", label: "XP e missões", onPress: () => {} },
-    { icon: "award", label: "Conquistas", onPress: () => {} },
-    { icon: "inbox", label: "Meus itens na Garagem", onPress: () => {} },
-    { icon: "crown" as "zap", label: "Assinatura Premium", onPress: () => {}, highlight: true },
-    { icon: "settings", label: "Configurações", onPress: () => {} },
+    { icon: "shopping-bag", label: "Meus anúncios", onPress: () => router.push("/my-listings" as never) },
+    { icon: "repeat", label: "Minhas negociações", onPress: () => router.push("/negotiations" as never) },
+    { icon: "star", label: "Avaliações recebidas", onPress: () => router.push("/profile/reviews" as never) },
+    { icon: "zap", label: "XP e missões", onPress: () => router.push("/profile/achievements" as never) },
+    { icon: "award", label: "Conquistas", onPress: () => router.push("/profile/achievements" as never) },
+    { icon: "inbox", label: "Meus itens na Garagem", onPress: () => router.push("/consignment" as never) },
+    { icon: "crown" as "zap", label: "Assinatura Premium", onPress: () => router.push("/premium" as never), highlight: true },
+    { icon: "settings", label: "Configurações", onPress: () => router.push("/profile/edit" as never) },
   ];
+
+  function handleCopyReferral() {
+    if (user?.referralCode) {
+      Clipboard.setString(user.referralCode);
+      Alert.alert("Copiado!", `Código ${user.referralCode} copiado para a área de transferência.`);
+    }
+  }
 
   async function handleLogout() {
     Alert.alert(
@@ -96,15 +104,24 @@ export default function ProfileScreen() {
       >
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Perfil</Text>
 
-        {user?.role === "admin" && (
+        <View style={{ flexDirection: "row", gap: 8 }}>
           <TouchableOpacity
-            style={[styles.adminBtn, { backgroundColor: colors.destructive }]}
-            onPress={() => router.push("/admin" as never)}
+            style={[styles.editBtn, { backgroundColor: colors.secondary }]}
+            onPress={() => router.push("/profile/edit" as never)}
           >
-            <Feather name="shield" size={14} color="#fff" />
-            <Text style={styles.adminBtnText}>Admin</Text>
+            <Feather name="edit-2" size={14} color={colors.foreground} />
           </TouchableOpacity>
-        )}
+
+          {user?.role === "admin" && (
+            <TouchableOpacity
+              style={[styles.adminBtn, { backgroundColor: colors.destructive }]}
+              onPress={() => router.push("/admin" as never)}
+            >
+              <Feather name="shield" size={14} color="#fff" />
+              <Text style={styles.adminBtnText}>Admin</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       {/* User card */}
@@ -179,14 +196,18 @@ export default function ProfileScreen() {
       </View>
 
       {/* Referral code */}
-      <View style={[styles.referralCard, { backgroundColor: `${colors.primary}15`, borderColor: `${colors.primary}30` }]}>
+      <TouchableOpacity
+        style={[styles.referralCard, { backgroundColor: `${colors.primary}15`, borderColor: `${colors.primary}30` }]}
+        onPress={handleCopyReferral}
+        activeOpacity={0.7}
+      >
         <Feather name="gift" size={18} color={colors.primary} />
         <View style={styles.referralInfo}>
           <Text style={[styles.referralLabel, { color: colors.mutedForeground }]}>Código de indicação</Text>
           <Text style={[styles.referralCode, { color: colors.primary }]}>{user?.referralCode}</Text>
         </View>
         <Feather name="copy" size={16} color={colors.primary} />
-      </View>
+      </TouchableOpacity>
 
       {/* Menu */}
       <View style={[styles.menu, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -239,6 +260,13 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   headerTitle: { fontSize: 24, fontFamily: "Syne_700Bold" },
+  editBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+  },
   adminBtn: {
     flexDirection: "row",
     alignItems: "center",

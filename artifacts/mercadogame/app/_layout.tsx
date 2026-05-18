@@ -43,6 +43,7 @@ function RootLayoutNav() {
       <Stack.Screen name="negotiations" />
       <Stack.Screen name="chat" />
       <Stack.Screen name="admin" />
+      <Stack.Screen name="profile" />
       <Stack.Screen name="+not-found" />
     </Stack>
   );
