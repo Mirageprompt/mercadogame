@@ -12,6 +12,7 @@ import {
 import { eq, or, desc, and } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { formatUser } from "./auth.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
@@ -56,7 +57,7 @@ router.get("/:id", async (req, res) => {
       createdAt: user.createdAt.toISOString(),
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /users");
     res.status(500).json({ error: "InternalError", message: "Failed to get user" });
   }
 });
@@ -77,7 +78,7 @@ router.post("/me/push-token", requireAuth, async (req: AuthenticatedRequest, res
 
     res.json({ success: true });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /users");
     res.status(500).json({ error: "InternalError", message: "Failed to save push token" });
   }
 });
@@ -87,8 +88,25 @@ router.put("/me", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const { name, profilePhotoUrl } = req.body;
     const updates: Partial<typeof usersTable.$inferInsert> = { updatedAt: new Date() };
-    if (name) updates.name = name;
-    if (profilePhotoUrl) updates.profilePhotoUrl = profilePhotoUrl;
+
+    if (name !== undefined) {
+      const cleanName = String(name).trim().slice(0, 120);
+      if (cleanName.length < 2) {
+        res.status(400).json({ error: "BadRequest", message: "Nome deve ter pelo menos 2 caracteres" });
+        return;
+      }
+      updates.name = cleanName;
+    }
+
+    if (profilePhotoUrl !== undefined) {
+      const cleanUrl = String(profilePhotoUrl).trim().slice(0, 500);
+      // Aceita vazio (remover foto) ou URL válida começando com https://
+      if (cleanUrl && !cleanUrl.startsWith("https://")) {
+        res.status(400).json({ error: "BadRequest", message: "URL da foto deve começar com https://" });
+        return;
+      }
+      updates.profilePhotoUrl = cleanUrl || null;
+    }
 
     const [updated] = await db
       .update(usersTable)
@@ -98,8 +116,8 @@ router.put("/me", requireAuth, async (req: AuthenticatedRequest, res) => {
 
     res.json(formatUser(updated!));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to update user" });
+    logger.error({ err }, "Erro ao atualizar perfil");
+    res.status(500).json({ error: "InternalError", message: "Falha ao atualizar perfil" });
   }
 });
 
@@ -170,7 +188,7 @@ router.get("/:id/reviews", async (req, res) => {
       averageRating,
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /users");
     res.status(500).json({ error: "InternalError", message: "Failed to get reviews" });
   }
 });
@@ -212,7 +230,7 @@ router.get("/:id/stats", async (req, res) => {
       monthlyRank: null,
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /users");
     res.status(500).json({ error: "InternalError", message: "Failed to get stats" });
   }
 });
@@ -251,7 +269,7 @@ router.post("/me/card-photo", requireAuth, async (req: AuthenticatedRequest, res
 
     res.json({ success: true, photoUrl: finalUrl, message: "Card photo uploaded, verification pending" });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /users");
     res.status(500).json({ error: "InternalError", message: "Failed to upload card photo" });
   }
 });

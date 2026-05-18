@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import { reviewsTable, negotiationsTable, usersTable } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
@@ -16,10 +17,16 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       return;
     }
 
-    if (rating < 1 || rating > 5) {
-      res.status(400).json({ error: "BadRequest", message: "Rating must be between 1 and 5" });
+    const ratingNum = Number(rating);
+    if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+      res.status(400).json({ error: "BadRequest", message: "Rating deve ser um inteiro entre 1 e 5" });
       return;
     }
+
+    // Sanitiza comentário — máximo 500 chars, sem quebras de linha excessivas
+    const cleanComment = comment
+      ? String(comment).trim().slice(0, 500)
+      : null;
 
     const [negotiation] = await db
       .select()
@@ -57,7 +64,7 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
 
     const [review] = await db
       .insert(reviewsTable)
-      .values({ negotiationId, reviewerId: req.user!.id, reviewedId, role, rating, comment })
+      .values({ negotiationId, reviewerId: req.user!.id, reviewedId, role, rating: ratingNum, comment: cleanComment })
       .returning();
 
     // Update rating sums
@@ -109,8 +116,8 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       createdAt: review!.createdAt.toISOString(),
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to create review" });
+    logger.error({ err }, "Erro ao criar avaliação");
+    res.status(500).json({ error: "InternalError", message: "Falha ao enviar avaliação" });
   }
 });
 

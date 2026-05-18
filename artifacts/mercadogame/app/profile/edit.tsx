@@ -36,10 +36,16 @@ export default function EditProfileScreen() {
       return;
     }
 
+    const cleanUrl = profilePhotoUrl.trim();
+    if (cleanUrl && !cleanUrl.startsWith("https://")) {
+      Alert.alert("URL inválida", "A URL da foto deve começar com https://");
+      return;
+    }
+
     setSaving(true);
     try {
       const body: Record<string, string> = { name: trimmed };
-      if (profilePhotoUrl.trim()) body.profilePhotoUrl = profilePhotoUrl.trim();
+      if (cleanUrl) body.profilePhotoUrl = cleanUrl;
 
       const res = await fetch(`${getApiUrl()}/api/users/me`, {
         method: "PUT",
@@ -61,9 +67,8 @@ export default function EditProfileScreen() {
       Alert.alert("Perfil atualizado!", "Suas informações foram salvas.", [
         { text: "OK", onPress: () => router.back() },
       ]);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Não foi possível salvar o perfil.";
-      Alert.alert("Erro", message);
+    } catch {
+      Alert.alert("Erro", "Não foi possível salvar o perfil. Tente novamente.");
     } finally {
       setSaving(false);
     }
