@@ -1,4 +1,4 @@
-import { MercadoPagoConfig, Payment } from "mercadopago";
+import { MercadoPagoConfig, Payment, PreApproval } from "mercadopago";
 import { createHmac } from "crypto";
 
 // ─── Client ───────────────────────────────────────────────────────────────────
@@ -78,6 +78,56 @@ export async function createPixPayment(params: {
     copyPaste,
     expiresAt,
   };
+}
+
+// ─── Criar assinatura Premium (Pre-approval) ─────────────────────────────────
+
+export interface SubscriptionResult {
+  preApprovalId: string;
+  initPoint: string;
+}
+
+export async function createPremiumSubscription(params: {
+  userId: string;
+  userEmail: string;
+  userName: string;
+  backUrlSuccess: string;
+  backUrlFailure: string;
+}): Promise<SubscriptionResult> {
+  if (!client) throw new Error("Mercado Pago não configurado");
+
+  const { userId, userEmail, userName, backUrlSuccess, backUrlFailure } = params;
+  const preApprovalApi = new PreApproval(client);
+
+  const result = await preApprovalApi.create({
+    body: {
+      reason: "MercadoGame Premium — Assinatura Mensal",
+      auto_recurring: {
+        frequency: 1,
+        frequency_type: "months",
+        transaction_amount: Number(process.env["PREMIUM_PRICE_BRL"] ?? "19.90"),
+        currency_id: "BRL",
+      },
+      back_url: backUrlSuccess,
+      payer_email: userEmail,
+      external_reference: userId,
+    },
+  });
+
+  const r = result as Record<string, unknown>;
+  return {
+    preApprovalId: String(r["id"] ?? ""),
+    initPoint: String(r["init_point"] ?? ""),
+  };
+}
+
+export async function cancelPremiumSubscription(mpSubscriptionId: string): Promise<void> {
+  if (!client) throw new Error("Mercado Pago não configurado");
+  const preApprovalApi = new PreApproval(client);
+  await preApprovalApi.update({
+    id: mpSubscriptionId,
+    body: { status: "cancelled" } as Record<string, unknown>,
+  });
 }
 
 // ─── Buscar pagamento por ID ──────────────────────────────────────────────────

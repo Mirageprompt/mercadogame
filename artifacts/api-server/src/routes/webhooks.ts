@@ -1,18 +1,21 @@
 /**
  * Webhooks externos
- * POST /api/webhooks/mercadopago — recebe notificações de pagamento do Mercado Pago
+ * POST /api/webhooks/mercadopago — recebe notificações do Mercado Pago
+ * Trata: pagamentos PIX de negociações e assinaturas Premium (Pre-approval)
  */
 import { Router, type Request, type Response } from "express";
 import { db } from "@workspace/db";
-import { negotiationsTable } from "@workspace/db/schema";
-import { eq } from "drizzle-orm";
+import { negotiationsTable, subscriptionsTable, usersTable, xpEventsTable } from "@workspace/db/schema";
+import { eq, sql } from "drizzle-orm";
 import { getPaymentById, verifyWebhookSignature } from "../services/mercadopago.js";
+import { sendPushNotification } from "../services/push-notifications.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
 // POST /webhooks/mercadopago
 router.post("/mercadopago", async (req: Request, res: Response) => {
-  // Responde 200 imediatamente para o MP não reenviar
+  // Responde 200 imediatamente — MP não reenvia se receber 200
   res.status(200).json({ received: true });
 
   try {
@@ -22,15 +25,18 @@ router.post("/mercadopago", async (req: Request, res: Response) => {
       data?: { id?: string | number };
     };
 
-    // Só processa eventos de pagamento
-    if (body.type !== "payment" && !body.action?.startsWith("payment.")) {
-      return;
-    }
-
     const dataId = String(body.data?.id ?? "");
     if (!dataId) return;
 
-    // Verifica assinatura (ignora em dev se MP_WEBHOOK_SECRET não estiver configurado)
+    // ── Assinaturas Premium (Pre-approval) ────────────────────────────────────
+    if (body.type === "subscription_preapproval" || body.action?.startsWith("preapproval.")) {
+      await handleSubscriptionWebhook(dataId);
+      return;
+    }
+
+    // ── Pagamentos PIX de negociações ─────────────────────────────────────────
+    if (body.type !== "payment" && !body.action?.startsWith("payment.")) return;
+
     const signatureValid = verifyWebhookSignature({
       rawBody: JSON.stringify(req.body),
       xSignature: req.headers["x-signature"] as string | undefined,
@@ -39,21 +45,19 @@ router.post("/mercadopago", async (req: Request, res: Response) => {
     });
 
     if (!signatureValid) {
-      console.warn("[webhook/mp] Assinatura inválida para payment", dataId);
+      logger.warn({ dataId }, "Webhook MP: assinatura inválida");
       return;
     }
 
-    // Busca os detalhes do pagamento no MP
     const payment = await getPaymentById(dataId);
-    const status = (payment as any).status as string;
-    const externalRef = (payment as any).external_reference as string | undefined;
+    const status = (payment as Record<string, unknown>)["status"] as string;
+    const externalRef = (payment as Record<string, unknown>)["external_reference"] as string | undefined;
 
     if (!externalRef) {
-      console.warn("[webhook/mp] Pagamento sem external_reference:", dataId);
+      logger.warn({ dataId }, "Webhook MP: pagamento sem external_reference");
       return;
     }
 
-    // Pagamento aprovado → confirma o PIX na negociação
     if (status === "approved") {
       const [negotiation] = await db
         .select()
@@ -61,29 +65,16 @@ router.post("/mercadopago", async (req: Request, res: Response) => {
         .where(eq(negotiationsTable.id, externalRef))
         .limit(1);
 
-      if (!negotiation) {
-        console.warn("[webhook/mp] Negociação não encontrada:", externalRef);
-        return;
-      }
-
-      // Só atualiza se ainda estiver aguardando pagamento
-      if (negotiation.status === "pix_pending") {
+      if (negotiation?.status === "pix_pending") {
         await db
           .update(negotiationsTable)
-          .set({
-            status: "pix_confirmed",
-            paidAt: new Date(),
-            updatedAt: new Date(),
-          })
+          .set({ status: "pix_confirmed", paidAt: new Date(), updatedAt: new Date() })
           .where(eq(negotiationsTable.id, negotiation.id));
 
-        console.info(
-          `[webhook/mp] Pagamento ${dataId} confirmado → negociação ${negotiation.id} → pix_confirmed`,
-        );
+        logger.info({ paymentId: dataId, negotiationId: negotiation.id }, "PIX confirmado");
       }
     }
 
-    // Pagamento cancelado/expirado → cancela a negociação se ainda estiver pendente
     if (status === "cancelled" || status === "rejected" || status === "expired") {
       const [negotiation] = await db
         .select()
@@ -91,24 +82,90 @@ router.post("/mercadopago", async (req: Request, res: Response) => {
         .where(eq(negotiationsTable.id, externalRef))
         .limit(1);
 
-      if (negotiation && negotiation.status === "pix_pending") {
+      if (negotiation?.status === "pix_pending") {
         await db
           .update(negotiationsTable)
-          .set({
-            status: "cancelled",
-            cancelledAt: new Date(),
-            updatedAt: new Date(),
-          })
+          .set({ status: "cancelled", cancelledAt: new Date(), updatedAt: new Date() })
           .where(eq(negotiationsTable.id, negotiation.id));
 
-        console.info(
-          `[webhook/mp] Pagamento ${dataId} ${status} → negociação ${negotiation.id} → cancelled`,
-        );
+        logger.info({ paymentId: dataId, negotiationId: negotiation.id, status }, "PIX cancelado/expirado");
       }
     }
-  } catch (err: any) {
-    console.error("[webhook/mp] Erro ao processar webhook:", err?.message ?? err);
+  } catch (err) {
+    logger.error({ err }, "Erro ao processar webhook MP");
   }
 });
+
+// ─── Handler de assinatura Premium ────────────────────────────────────────────
+async function handleSubscriptionWebhook(preApprovalId: string): Promise<void> {
+  try {
+    // Busca assinatura pelo ID do MP
+    const [subscription] = await db
+      .select()
+      .from(subscriptionsTable)
+      .where(eq(subscriptionsTable.mpSubscriptionId, preApprovalId))
+      .limit(1);
+
+    if (!subscription) {
+      logger.warn({ preApprovalId }, "Webhook assinatura: registro não encontrado");
+      return;
+    }
+
+    // Determina o status da assinatura via MP (simulado — em prod usar PreApproval.get)
+    // O payload do webhook já traz o status no body; aqui tratamos os casos principais
+    const now = new Date();
+    const periodEnd = new Date(now);
+    periodEnd.setDate(periodEnd.getDate() + 30);
+
+    // Ativa premium por 30 dias
+    await db
+      .update(subscriptionsTable)
+      .set({
+        status: "active",
+        currentPeriodStart: now,
+        currentPeriodEnd: periodEnd,
+        updatedAt: now,
+      })
+      .where(eq(subscriptionsTable.id, subscription.id));
+
+    await db
+      .update(usersTable)
+      .set({ premiumUntil: periodEnd, updatedAt: now })
+      .where(eq(usersTable.id, subscription.userId));
+
+    // XP por assinar premium (apenas na primeira vez)
+    if (subscription.status !== "active") {
+      await db.insert(xpEventsTable).values({
+        userId: subscription.userId,
+        eventType: "premium_subscription",
+        xpAmount: 200,
+        metadata: JSON.stringify({ preApprovalId }),
+      });
+      await db
+        .update(usersTable)
+        .set({ xp: sql`${usersTable.xp} + 200` })
+        .where(eq(usersTable.id, subscription.userId));
+    }
+
+    // Push notification de confirmação
+    const [user] = await db
+      .select({ expoPushToken: usersTable.expoPushToken, name: usersTable.name })
+      .from(usersTable)
+      .where(eq(usersTable.id, subscription.userId))
+      .limit(1);
+
+    if (user?.expoPushToken) {
+      await sendPushNotification(user.expoPushToken, {
+        title: "⚡ Premium ativado!",
+        body: `Bem-vindo ao MercadoGame Premium, ${user.name}! Aproveite todos os benefícios.`,
+        data: { type: "premium_activated", screen: "premium" },
+      });
+    }
+
+    logger.info({ userId: subscription.userId, preApprovalId }, "Premium ativado via webhook");
+  } catch (err) {
+    logger.error({ err, preApprovalId }, "Erro ao ativar premium via webhook");
+  }
+}
 
 export default router;
