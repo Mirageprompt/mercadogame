@@ -1,5 +1,5 @@
 import { db } from "./index";
-import { gamesTable, citiesTable } from "./schema";
+import { gamesTable, citiesTable, missionsTable } from "./schema";
 
 const SEED_DATA = [
   {
@@ -41,6 +41,68 @@ async function seed() {
         .onConflictDoNothing();
       console.log(`  📍 City: ${cityName}`);
     }
+  }
+
+  // Seed missoes semanais
+  const MISSIONS = [
+    {
+      type: "complete_negotiation",
+      title: "Negociador",
+      description: "Conclua 3 negociações nesta semana",
+      xpReward: 150,
+      requirementCount: 3,
+    },
+    {
+      type: "give_review",
+      title: "Avaliador",
+      description: "Avalie 2 usuários após negociações",
+      xpReward: 80,
+      requirementCount: 2,
+    },
+    {
+      type: "create_listing",
+      title: "Vendedor Ativo",
+      description: "Publique 2 anúncios nesta semana",
+      xpReward: 100,
+      requirementCount: 2,
+    },
+    {
+      type: "send_message",
+      title: "Comunicativo",
+      description: "Envie 10 mensagens em negociações",
+      xpReward: 60,
+      requirementCount: 10,
+    },
+    {
+      type: "daily_login",
+      title: "Presença Diária",
+      description: "Faça login por 5 dias nesta semana",
+      xpReward: 120,
+      requirementCount: 5,
+    },
+    {
+      type: "view_listing",
+      title: "Explorador",
+      description: "Visualize 20 anúncios diferentes",
+      xpReward: 40,
+      requirementCount: 20,
+    },
+  ];
+
+  for (const mission of MISSIONS) {
+    await db
+      .insert(missionsTable)
+      .values(mission)
+      .onConflictDoUpdate({
+        target: missionsTable.type,
+        set: {
+          title: mission.title,
+          description: mission.description,
+          xpReward: mission.xpReward,
+          requirementCount: mission.requirementCount,
+        },
+      });
+    console.log(`  🎯 Mission: ${mission.title}`);
   }
 
   console.log("🎉 Seed complete!");

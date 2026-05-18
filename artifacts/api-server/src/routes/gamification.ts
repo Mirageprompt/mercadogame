@@ -8,8 +8,9 @@ import {
   achievementsTable,
   userAchievementsTable,
 } from "@workspace/db/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { eq, desc, sql, and } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
@@ -83,7 +84,7 @@ router.get("/rankings", async (req, res) => {
 
     res.json({ category: category ?? "xp", entries, myPosition: null });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /gamification");
     res.status(500).json({ error: "InternalError", message: "Failed to get rankings" });
   }
 });
@@ -122,7 +123,7 @@ router.get("/missions", requireAuth, async (req: AuthenticatedRequest, res) => {
       weekResetAt: getNextMonday().toISOString(),
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /gamification");
     res.status(500).json({ error: "InternalError", message: "Failed to get missions" });
   }
 });
@@ -156,7 +157,7 @@ router.get("/achievements", requireAuth, async (req: AuthenticatedRequest, res) 
       totalCount: achievements.length,
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /gamification");
     res.status(500).json({ error: "InternalError", message: "Failed to get achievements" });
   }
 });
@@ -195,8 +196,154 @@ router.get("/xp-history", requireAuth, async (req: AuthenticatedRequest, res) =>
       totalPages: Math.ceil(events.length / limit),
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro em /gamification");
     res.status(500).json({ error: "InternalError", message: "Failed to get XP history" });
+  }
+});
+
+// POST /gamification/daily-checkin
+// Chamado na abertura do app — atualiza streak sem exigir login
+router.post("/daily-checkin", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const [user] = await db
+      .select({ id: usersTable.id, loginStreak: usersTable.loginStreak, lastLoginAt: usersTable.lastLoginAt, xp: usersTable.xp })
+      .from(usersTable)
+      .where(eq(usersTable.id, req.user!.id))
+      .limit(1);
+
+    if (!user) {
+      res.status(404).json({ error: "NotFound", message: "Usuario nao encontrado" });
+      return;
+    }
+
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    const lastStr = user.lastLoginAt ? user.lastLoginAt.toISOString().slice(0, 10) : null;
+
+    // Ja fez checkin hoje
+    if (lastStr === todayStr) {
+      res.json({ streak: user.loginStreak, checkedInToday: true, xpGranted: 0 });
+      return;
+    }
+
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = yesterday.toISOString().slice(0, 10);
+
+    const newStreak = lastStr === yesterdayStr ? user.loginStreak + 1 : 1;
+
+    await db
+      .update(usersTable)
+      .set({ lastLoginAt: now, loginStreak: newStreak, updatedAt: now })
+      .where(eq(usersTable.id, user.id));
+
+    // XP por marcos de streak
+    const milestones: Record<number, number> = { 3: 20, 7: 50, 14: 100, 30: 200, 60: 350, 100: 500 };
+    const xpBonus = milestones[newStreak] ?? 0;
+
+    if (xpBonus > 0) {
+      await db.insert(xpEventsTable).values({
+        userId: user.id,
+        eventType: `login_streak_${newStreak}`,
+        xpAmount: xpBonus,
+        metadata: JSON.stringify({ streak: newStreak }),
+      });
+      await db
+        .update(usersTable)
+        .set({ xp: sql`${usersTable.xp} + ${xpBonus}` })
+        .where(eq(usersTable.id, user.id));
+    }
+
+    res.json({ streak: newStreak, checkedInToday: false, xpGranted: xpBonus });
+  } catch (err) {
+    logger.error({ err }, "Erro em daily-checkin");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// POST /gamification/missions/:missionId/progress
+// Atualiza progresso de uma missao (chamado internamente por outros endpoints)
+router.post("/missions/:missionId/progress", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const missionId = parseInt(req.params["missionId"] ?? "", 10);
+    if (isNaN(missionId)) {
+      res.status(400).json({ error: "BadRequest", message: "missionId invalido" });
+      return;
+    }
+
+    const increment = Math.max(1, Math.min(100, Number(req.body.increment) || 1));
+    const weekStart = getCurrentWeekStart();
+
+    const [mission] = await db
+      .select()
+      .from(missionsTable)
+      .where(and(eq(missionsTable.id, missionId), eq(missionsTable.isActive, true)))
+      .limit(1);
+
+    if (!mission) {
+      res.status(404).json({ error: "NotFound", message: "Missao nao encontrada" });
+      return;
+    }
+
+    // Busca ou cria o registro de progresso da semana
+    const [existing] = await db
+      .select()
+      .from(userMissionsTable)
+      .where(and(
+        eq(userMissionsTable.userId, req.user!.id),
+        eq(userMissionsTable.missionId, missionId),
+        eq(userMissionsTable.weekStart, weekStart),
+      ))
+      .limit(1);
+
+    if (existing?.completedAt) {
+      res.json({ progress: existing.progress, completed: true, xpGranted: 0 });
+      return;
+    }
+
+    const newProgress = Math.min((existing?.progress ?? 0) + increment, mission.requirementCount);
+    const justCompleted = newProgress >= mission.requirementCount;
+
+    if (existing) {
+      await db
+        .update(userMissionsTable)
+        .set({
+          progress: newProgress,
+          completedAt: justCompleted ? new Date() : null,
+        })
+        .where(eq(userMissionsTable.id, existing.id));
+    } else {
+      await db.insert(userMissionsTable).values({
+        userId: req.user!.id,
+        missionId,
+        progress: newProgress,
+        completedAt: justCompleted ? new Date() : undefined,
+        weekStart,
+      });
+    }
+
+    // Concede XP automaticamente ao completar
+    if (justCompleted) {
+      await db.insert(xpEventsTable).values({
+        userId: req.user!.id,
+        eventType: `mission_completed_${mission.type}`,
+        xpAmount: mission.xpReward,
+        metadata: JSON.stringify({ missionId, missionType: mission.type }),
+      });
+      await db
+        .update(usersTable)
+        .set({ xp: sql`${usersTable.xp} + ${mission.xpReward}` })
+        .where(eq(usersTable.id, req.user!.id));
+    }
+
+    res.json({
+      progress: newProgress,
+      completed: justCompleted,
+      xpGranted: justCompleted ? mission.xpReward : 0,
+    });
+  } catch (err) {
+    logger.error({ err }, "Erro ao atualizar progresso da missao");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 

@@ -6,6 +6,7 @@ import {
   banRecordsTable,
   xpEventsTable,
 } from "@workspace/db/schema";
+import { sql } from "drizzle-orm";
 import { eq, or } from "drizzle-orm";
 import { signToken } from "../lib/jwt.js";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
@@ -36,6 +37,51 @@ function sanitizeCpf(cpf: string): string {
 
 function sanitizeName(name: string): string {
   return name.trim().slice(0, 120);
+}
+
+// Calcula e persiste o streak de login sem bloquear a resposta
+function updateStreakInBackground(userId: string, lastLoginAt: Date | null, currentStreak: number): void {
+  const now = new Date();
+  const todayStr = now.toISOString().slice(0, 10);
+  const lastStr = lastLoginAt ? lastLoginAt.toISOString().slice(0, 10) : null;
+
+  // Ja fez login hoje — nao muda nada
+  if (lastStr === todayStr) return;
+
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayStr = yesterday.toISOString().slice(0, 10);
+
+  const newStreak = lastStr === yesterdayStr ? currentStreak + 1 : 1;
+
+  const updates: Record<string, unknown> = {
+    lastLoginAt: now,
+    loginStreak: newStreak,
+    updatedAt: now,
+  };
+
+  // Concede XP por marcos de streak
+  const milestones: Record<number, number> = { 7: 50, 30: 200, 100: 500 };
+  const xpBonus = milestones[newStreak];
+
+  db.update(usersTable)
+    .set(updates)
+    .where(eq(usersTable.id, userId))
+    .then(async () => {
+      if (xpBonus) {
+        await db.insert(xpEventsTable).values({
+          userId,
+          eventType: `login_streak_${newStreak}`,
+          xpAmount: xpBonus,
+          metadata: JSON.stringify({ streak: newStreak }),
+        });
+        await db
+          .update(usersTable)
+          .set({ xp: sql`${usersTable.xp} + ${xpBonus}` })
+          .where(eq(usersTable.id, userId));
+      }
+    })
+    .catch((err) => logger.error({ err }, "Erro ao atualizar streak"));
 }
 
 // POST /auth/register
@@ -174,11 +220,8 @@ router.post("/login", async (req, res) => {
       return;
     }
 
-    // Atualiza ultimo login em background (nao bloqueia resposta)
-    db.update(usersTable)
-      .set({ lastLoginAt: new Date(), updatedAt: new Date() })
-      .where(eq(usersTable.id, user.id))
-      .catch((err) => logger.error({ err }, "Erro ao atualizar lastLoginAt"));
+    // Calcula streak e atualiza em background (nao bloqueia resposta)
+    updateStreakInBackground(user.id, user.lastLoginAt, user.loginStreak);
 
     const token = signToken({ userId: user.id, role: user.role });
 

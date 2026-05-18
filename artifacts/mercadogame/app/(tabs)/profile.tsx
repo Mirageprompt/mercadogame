@@ -54,7 +54,7 @@ export default function ProfileScreen() {
     { icon: "shopping-bag", label: "Meus anúncios", onPress: () => router.push("/my-listings" as never) },
     { icon: "repeat", label: "Minhas negociações", onPress: () => router.push("/negotiations" as never) },
     { icon: "star", label: "Avaliações recebidas", onPress: () => router.push("/profile/reviews" as never) },
-    { icon: "zap", label: "XP e missões", onPress: () => router.push("/profile/achievements" as never) },
+    { icon: "zap", label: "XP e missões", onPress: () => router.push("/missions" as never) },
     { icon: "award", label: "Conquistas", onPress: () => router.push("/profile/achievements" as never) },
     { icon: "inbox", label: "Meus itens na Garagem", onPress: () => router.push("/consignment" as never) },
     { icon: "crown" as "zap", label: "Assinatura Premium", onPress: () => router.push("/premium" as never), highlight: true },
