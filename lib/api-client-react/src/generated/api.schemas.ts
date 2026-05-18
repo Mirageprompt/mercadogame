@@ -809,6 +809,11 @@ export type BanUserBody = {
   reason: string;
 };
 
+export type SendUserPushNotificationBody = {
+  title: string;
+  body: string;
+};
+
 export type GetChatMessagesParams = {
   page?: number;
   limit?: number;

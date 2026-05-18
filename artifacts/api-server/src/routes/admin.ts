@@ -8,20 +8,27 @@ import {
   disputesTable,
   negotiationsTable,
   consignmentItemsTable,
+  subscriptionsTable,
   listingsTable,
   listingPhotosTable,
   xpEventsTable,
 } from "@workspace/db/schema";
-import { eq, desc, ilike, or, and, sql } from "drizzle-orm";
+import { eq, desc, ilike, or, and, sql, gte, lt, gt } from "drizzle-orm";
 import { requireAdmin, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { formatUser } from "./auth.js";
 import { sendPushNotification } from "../services/push-notifications.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
 // GET /admin/stats
 router.get("/stats", requireAdmin, async (_req, res) => {
   try {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const tomorrowStart = new Date(todayStart);
+    tomorrowStart.setDate(tomorrowStart.getDate() + 1);
+
     const [pendingCount] = await db
       .select({ count: sql<number>`count(*)` })
       .from(usersTable)
@@ -36,19 +43,57 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .select({ count: sql<number>`count(*)` })
       .from(usersTable);
 
+    const [premiumCount] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(usersTable)
+      .where(gt(usersTable.premiumUntil, now));
+
+    const [activeUsersCount] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(usersTable)
+      .where(gte(usersTable.lastLoginAt, new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)));
+
+    const [todayNegoCount] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(negotiationsTable)
+      .where(
+        and(
+          gte(negotiationsTable.createdAt, todayStart),
+          lt(negotiationsTable.createdAt, tomorrowStart),
+        ),
+      );
+
+    const [todayVolumeRow] = await db
+      .select({ total: sql<string>`coalesce(sum(amount), 0)` })
+      .from(negotiationsTable)
+      .where(
+        and(
+          eq(negotiationsTable.status, "completed"),
+          gte(negotiationsTable.createdAt, todayStart),
+          lt(negotiationsTable.createdAt, tomorrowStart),
+        ),
+      );
+
+    const [activeSubsCount] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(subscriptionsTable)
+      .where(eq(subscriptionsTable.status, "active"));
+
+    const PREMIUM_PRICE = Number(process.env["PREMIUM_PRICE_BRL"] ?? "19.90");
+
     res.json({
       pendingVerifications: Number(pendingCount?.count ?? 0),
       openDisputes: Number(openDisputesCount?.count ?? 0),
-      todayVolume: 0,
-      todayNegotiations: 0,
       totalUsers: Number(totalUsersCount?.count ?? 0),
-      activeUsers: 0,
-      premiumUsers: 0,
-      totalRevenue: 0,
+      premiumUsers: Number(premiumCount?.count ?? 0),
+      activeUsers: Number(activeUsersCount?.count ?? 0),
+      todayNegotiations: Number(todayNegoCount?.count ?? 0),
+      todayVolume: Number(todayVolumeRow?.total ?? 0),
+      totalRevenue: Number(activeSubsCount?.count ?? 0) * PREMIUM_PRICE,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get stats" });
+    logger.error({ err }, "Erro ao buscar stats admin");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -90,8 +135,8 @@ router.get("/verifications", requireAdmin, async (req, res) => {
       totalPages: Math.ceil(Number(totalCount?.count ?? 0) / limit),
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get verifications" });
+    logger.error({ err }, "Erro ao buscar verificações");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -101,6 +146,8 @@ router.post(
   requireAdmin,
   async (req: AuthenticatedRequest, res) => {
     try {
+      const userId = stringParam(req, "userId");
+
       await db
         .update(usersTable)
         .set({
@@ -108,17 +155,16 @@ router.post(
           verifiedAt: new Date(),
           updatedAt: new Date(),
         })
-        .where(eq(usersTable.id, stringParam(req, 'userId')));
+        .where(eq(usersTable.id, userId));
 
       await db.insert(adminVerificationsTable).values({
-        userId: stringParam(req, 'userId'),
+        userId,
         adminId: req.user!.id,
         action: "approved",
       });
 
-      // Grant registration XP
       await db.insert(xpEventsTable).values({
-        userId: stringParam(req, 'userId'),
+        userId,
         eventType: "registration_verified",
         xpAmount: 100,
       });
@@ -126,13 +172,12 @@ router.post(
       await db
         .update(usersTable)
         .set({ xp: sql`${usersTable.xp} + 100` })
-        .where(eq(usersTable.id, stringParam(req, 'userId')));
+        .where(eq(usersTable.id, userId));
 
-      // Send push notification to user
       const [approvedUser] = await db
         .select({ expoPushToken: usersTable.expoPushToken, name: usersTable.name })
         .from(usersTable)
-        .where(eq(usersTable.id, stringParam(req, 'userId')))
+        .where(eq(usersTable.id, userId))
         .limit(1);
 
       if (approvedUser?.expoPushToken) {
@@ -143,10 +188,10 @@ router.post(
         });
       }
 
-      res.json({ success: true, message: "User approved" });
+      res.json({ success: true, message: "Usuário aprovado" });
     } catch (err) {
-      console.error(err);
-      res.status(500).json({ error: "InternalError", message: "Failed to approve user" });
+      logger.error({ err }, "Erro ao aprovar verificação");
+      res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
     }
   },
 );
@@ -157,7 +202,8 @@ router.post(
   requireAdmin,
   async (req: AuthenticatedRequest, res) => {
     try {
-      const { reason } = req.body;
+      const userId = stringParam(req, "userId");
+      const reason = req.body.reason ? String(req.body.reason).trim().slice(0, 500) : undefined;
 
       await db
         .update(usersTable)
@@ -165,20 +211,19 @@ router.post(
           verificationStatus: "rejected",
           updatedAt: new Date(),
         })
-        .where(eq(usersTable.id, stringParam(req, 'userId')));
+        .where(eq(usersTable.id, userId));
 
       await db.insert(adminVerificationsTable).values({
-        userId: stringParam(req, 'userId'),
+        userId,
         adminId: req.user!.id,
         action: "rejected",
         reason,
       });
 
-      // Send push notification to user
       const [rejectedUser] = await db
         .select({ expoPushToken: usersTable.expoPushToken, name: usersTable.name })
         .from(usersTable)
-        .where(eq(usersTable.id, stringParam(req, 'userId')))
+        .where(eq(usersTable.id, userId))
         .limit(1);
 
       if (rejectedUser?.expoPushToken) {
@@ -189,10 +234,10 @@ router.post(
         });
       }
 
-      res.json({ success: true, message: "User rejected" });
+      res.json({ success: true, message: "Usuário rejeitado" });
     } catch (err) {
-      console.error(err);
-      res.status(500).json({ error: "InternalError", message: "Failed to reject user" });
+      logger.error({ err }, "Erro ao rejeitar verificação");
+      res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
     }
   },
 );
@@ -257,32 +302,33 @@ router.get("/disputes", requireAdmin, async (req, res) => {
       totalPages: Math.ceil(disputes.length / limit),
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get disputes" });
+    logger.error({ err }, "Erro ao buscar disputas");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // PUT /admin/disputes/:id
 router.put("/disputes/:id", requireAdmin, async (req: AuthenticatedRequest, res) => {
   try {
-    const { resolution, adminNotes } = req.body;
+    const disputeId = stringParam(req, "id");
+    const resolution = req.body.resolution ? String(req.body.resolution).trim().slice(0, 50) : undefined;
+    const adminNotes = req.body.adminNotes ? String(req.body.adminNotes).trim().slice(0, 1000) : undefined;
 
     await db
       .update(disputesTable)
       .set({
-        status: resolution,
+        status: resolution as "open" | "resolved_buyer" | "resolved_seller" | "closed",
         adminNotes,
         resolvedBy: req.user!.id,
         resolvedAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(eq(disputesTable.id, stringParam(req, 'id')));
+      .where(eq(disputesTable.id, disputeId));
 
-    // Update negotiation status — fetch negotiation id first to avoid subquery type issues
     const [dispute] = await db
       .select({ negotiationId: disputesTable.negotiationId })
       .from(disputesTable)
-      .where(eq(disputesTable.id, stringParam(req, 'id')))
+      .where(eq(disputesTable.id, disputeId))
       .limit(1);
 
     if (dispute) {
@@ -292,17 +338,17 @@ router.put("/disputes/:id", requireAdmin, async (req: AuthenticatedRequest, res)
         .where(eq(negotiationsTable.id, dispute.negotiationId));
     }
 
-    res.json({ success: true, message: "Dispute resolved" });
+    res.json({ success: true, message: "Disputa resolvida" });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to resolve dispute" });
+    logger.error({ err }, "Erro ao resolver disputa");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // GET /admin/users
 router.get("/users", requireAdmin, async (req, res) => {
   try {
-    const search = req.query["search"] as string | undefined;
+    const search = req.query["search"] ? String(req.query["search"]).trim().slice(0, 100) : undefined;
     const page = Math.max(1, Number(req.query["page"]) || 1);
     const limit = Math.min(50, Number(req.query["limit"]) || 20);
     const offset = (page - 1) * limit;
@@ -330,23 +376,35 @@ router.get("/users", requireAdmin, async (req, res) => {
       totalPages: Math.ceil(Number(totalCount?.count ?? 0) / limit),
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get users" });
+    logger.error({ err }, "Erro ao buscar usuários");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // POST /admin/users/:id/ban
 router.post("/users/:id/ban", requireAdmin, async (req: AuthenticatedRequest, res) => {
   try {
-    const { reason } = req.body;
+    const userId = stringParam(req, "id");
+    const reason = req.body.reason ? String(req.body.reason).trim().slice(0, 500) : "";
+
+    if (!reason) {
+      res.status(400).json({ error: "BadRequest", message: "Motivo do banimento é obrigatório." });
+      return;
+    }
+
     const [user] = await db
       .select()
       .from(usersTable)
-      .where(eq(usersTable.id, stringParam(req, 'id')))
+      .where(eq(usersTable.id, userId))
       .limit(1);
 
     if (!user) {
-      res.status(404).json({ error: "NotFound", message: "User not found" });
+      res.status(404).json({ error: "NotFound", message: "Usuário não encontrado." });
+      return;
+    }
+
+    if (user.verificationStatus === "banned") {
+      res.status(409).json({ error: "Conflict", message: "Usuário já está banido." });
       return;
     }
 
@@ -363,10 +421,88 @@ router.post("/users/:id/ban", requireAdmin, async (req: AuthenticatedRequest, re
       bannedBy: req.user!.id,
     });
 
-    res.json({ success: true, message: "User banned permanently" });
+    logger.info({ userId: user.id, adminId: req.user!.id }, "Usuário banido");
+    res.json({ success: true, message: "Usuário banido permanentemente" });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to ban user" });
+    logger.error({ err }, "Erro ao banir usuário");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// POST /admin/users/:id/unban
+router.post("/users/:id/unban", requireAdmin, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = stringParam(req, "id");
+
+    const [user] = await db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.id, userId))
+      .limit(1);
+
+    if (!user) {
+      res.status(404).json({ error: "NotFound", message: "Usuário não encontrado." });
+      return;
+    }
+
+    if (user.verificationStatus !== "banned") {
+      res.status(409).json({ error: "Conflict", message: "Usuário não está banido." });
+      return;
+    }
+
+    await db
+      .update(usersTable)
+      .set({ verificationStatus: "pending", updatedAt: new Date() })
+      .where(eq(usersTable.id, userId));
+
+    logger.info({ userId, adminId: req.user!.id }, "Usuário desbanido");
+    res.json({ success: true, message: "Usuário desbanido. Status retornou para pendente." });
+  } catch (err) {
+    logger.error({ err }, "Erro ao desbanir usuário");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// POST /admin/users/:id/push-notification
+router.post("/users/:id/push-notification", requireAdmin, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = stringParam(req, "id");
+
+    const rawTitle = req.body.title ? String(req.body.title).trim().slice(0, 100) : "";
+    const rawBody = req.body.body ? String(req.body.body).trim().slice(0, 500) : "";
+
+    if (!rawTitle || !rawBody) {
+      res.status(400).json({ error: "BadRequest", message: "Título e corpo são obrigatórios." });
+      return;
+    }
+
+    const [user] = await db
+      .select({ expoPushToken: usersTable.expoPushToken, name: usersTable.name })
+      .from(usersTable)
+      .where(eq(usersTable.id, userId))
+      .limit(1);
+
+    if (!user) {
+      res.status(404).json({ error: "NotFound", message: "Usuário não encontrado." });
+      return;
+    }
+
+    if (!user.expoPushToken) {
+      res.status(422).json({ error: "NoPushToken", message: "Usuário não possui token de notificação." });
+      return;
+    }
+
+    await sendPushNotification(user.expoPushToken, {
+      title: rawTitle,
+      body: rawBody,
+      data: { type: "admin_message" },
+    });
+
+    logger.info({ userId, adminId: req.user!.id }, "Push enviado pelo admin");
+    res.json({ success: true, message: "Notificação enviada" });
+  } catch (err) {
+    logger.error({ err }, "Erro ao enviar push notification");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -376,7 +512,7 @@ router.get("/garagem", requireAdmin, async (req, res) => {
     const page = Math.max(1, Number(req.query["page"]) || 1);
     const limit = Math.min(50, Number(req.query["limit"]) || 20);
     const offset = (page - 1) * limit;
-    const status = req.query["status"] as string | undefined;
+    const status = req.query["status"] ? String(req.query["status"]).trim() : undefined;
 
     const conditions = status
       ? [eq(consignmentItemsTable.status, status as "pending_curation" | "listed" | "sold" | "returned" | "expired")]
@@ -408,23 +544,36 @@ router.get("/garagem", requireAdmin, async (req, res) => {
       total: items.length,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get garagem items" });
+    logger.error({ err }, "Erro ao buscar itens da garagem");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // POST /admin/garagem/:id/publish
 router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedRequest, res) => {
   try {
+    const itemId = stringParam(req, "id");
     const { price, gameId, cityId, photoUrls } = req.body as {
-      price: number;
-      gameId: number;
-      cityId: number;
+      price?: number;
+      gameId?: number;
+      cityId?: number;
       photoUrls?: string[];
     };
 
-    if (!price || !gameId || !cityId) {
-      res.status(400).json({ error: "BadRequest", message: "price, gameId, and cityId are required" });
+    const priceNum = Number(price);
+    const gameIdNum = Number(gameId);
+    const cityIdNum = Number(cityId);
+
+    if (!priceNum || priceNum <= 0 || !Number.isFinite(priceNum)) {
+      res.status(400).json({ error: "BadRequest", message: "Preço inválido." });
+      return;
+    }
+    if (!Number.isInteger(gameIdNum) || gameIdNum <= 0) {
+      res.status(400).json({ error: "BadRequest", message: "gameId inválido." });
+      return;
+    }
+    if (!Number.isInteger(cityIdNum) || cityIdNum <= 0) {
+      res.status(400).json({ error: "BadRequest", message: "cityId inválido." });
       return;
     }
 
@@ -433,50 +582,52 @@ router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedReque
       .from(consignmentItemsTable)
       .where(
         and(
-          eq(consignmentItemsTable.id, stringParam(req, "id")),
+          eq(consignmentItemsTable.id, itemId),
           eq(consignmentItemsTable.status, "pending_curation"),
         ),
       )
       .limit(1);
 
     if (!item) {
-      res.status(404).json({ error: "NotFound", message: "Consignment item not found or already published" });
+      res.status(404).json({ error: "NotFound", message: "Item não encontrado ou já publicado." });
       return;
     }
 
-    // Generate a listing code for this garagem item
     const listingCode = `GAR-KKK-${String(Math.floor(Math.random() * 9999)).padStart(4, "0")}`;
 
-    // Create a real listing for this consignment item
     const [listing] = await db
       .insert(listingsTable)
       .values({
         userId: item.authorizedSellerId ?? item.ownerId,
-        gameId,
-        cityId,
+        gameId: gameIdNum,
+        cityId: cityIdNum,
         category: "kk",
         listingCode,
         title: item.title,
         description: item.description,
-        price: String(price),
+        price: String(priceNum),
         status: "active",
         isGaragem: true,
         consignmentId: item.id,
       })
       .returning();
 
-    // Insert photos if provided
-    if (photoUrls && photoUrls.length > 0) {
-      await db.insert(listingPhotosTable).values(
-        photoUrls.map((url: string, i: number) => ({
-          listingId: listing!.id,
-          url,
-          order: i,
-        })),
-      );
+    if (photoUrls && Array.isArray(photoUrls) && photoUrls.length > 0) {
+      const safeUrls = photoUrls
+        .filter((u) => typeof u === "string" && u.startsWith("https://"))
+        .slice(0, 10);
+
+      if (safeUrls.length > 0) {
+        await db.insert(listingPhotosTable).values(
+          safeUrls.map((url: string, i: number) => ({
+            listingId: listing!.id,
+            url,
+            order: i,
+          })),
+        );
+      }
     }
 
-    // Update consignment item to linked listing
     await db
       .update(consignmentItemsTable)
       .set({
@@ -487,13 +638,13 @@ router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedReque
 
     res.json({
       success: true,
-      message: "Consignment published as listing",
+      message: "Consignação publicada como anúncio",
       listingId: listing!.id,
       listingCode,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to publish consignment" });
+    logger.error({ err }, "Erro ao publicar consignação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 

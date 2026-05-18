@@ -77,6 +77,7 @@ import type {
   ReviewListResponse,
   SendMessageRequest,
   SendNegotiationProofBody,
+  SendUserPushNotificationBody,
   SubscriptionResponse,
   SuccessResponse,
   UpdateListingRequest,
@@ -4656,6 +4657,167 @@ export const useBanUser = <
   TContext
 > => {
   return useMutation(getBanUserMutationOptions(options));
+};
+
+/**
+ * @summary Unban a previously banned user
+ */
+export const getUnbanUserUrl = (id: string) => {
+  return `/api/admin/users/${id}/unban`;
+};
+
+export const unbanUser = async (
+  id: string,
+  options?: RequestInit,
+): Promise<SuccessResponse> => {
+  return customFetch<SuccessResponse>(getUnbanUserUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+  });
+};
+
+export const getUnbanUserMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof unbanUser>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof unbanUser>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["unbanUser"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof unbanUser>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+    return unbanUser(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UnbanUserMutationResult = NonNullable<Awaited<ReturnType<typeof unbanUser>>>;
+export type UnbanUserMutationError = ErrorType<unknown>;
+
+export const useUnbanUser = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof unbanUser>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof unbanUser>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getUnbanUserMutationOptions(options));
+};
+
+/**
+ * @summary Send a push notification to a specific user (admin)
+ */
+export const getSendUserPushNotificationUrl = (id: string) => {
+  return `/api/admin/users/${id}/push-notification`;
+};
+
+export const sendUserPushNotification = async (
+  id: string,
+  sendUserPushNotificationBody: SendUserPushNotificationBody,
+  options?: RequestInit,
+): Promise<SuccessResponse> => {
+  return customFetch<SuccessResponse>(getSendUserPushNotificationUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(sendUserPushNotificationBody),
+  });
+};
+
+export const getSendUserPushNotificationMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof sendUserPushNotification>>,
+    TError,
+    { id: string; data: BodyType<SendUserPushNotificationBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof sendUserPushNotification>>,
+  TError,
+  { id: string; data: BodyType<SendUserPushNotificationBody> },
+  TContext
+> => {
+  const mutationKey = ["sendUserPushNotification"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof sendUserPushNotification>>,
+    { id: string; data: BodyType<SendUserPushNotificationBody> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+    return sendUserPushNotification(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SendUserPushNotificationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof sendUserPushNotification>>
+>;
+export type SendUserPushNotificationMutationBody = BodyType<SendUserPushNotificationBody>;
+export type SendUserPushNotificationMutationError = ErrorType<unknown>;
+
+export const useSendUserPushNotification = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof sendUserPushNotification>>,
+    TError,
+    { id: string; data: BodyType<SendUserPushNotificationBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof sendUserPushNotification>>,
+  TError,
+  { id: string; data: BodyType<SendUserPushNotificationBody> },
+  TContext
+> => {
+  return useMutation(getSendUserPushNotificationMutationOptions(options));
 };
 
 /**

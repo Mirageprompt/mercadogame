@@ -1,4 +1,4 @@
-﻿import React, { useState } from "react";
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -16,7 +16,12 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
-import { useGetAdminUsers, useBanUser } from "@workspace/api-client-react";
+import {
+  useGetAdminUsers,
+  useBanUser,
+  useUnbanUser,
+  useSendUserPushNotification,
+} from "@workspace/api-client-react";
 
 const BADGE_COLORS: Record<string, string> = {
   legendary: "#F59E0B",
@@ -34,6 +39,9 @@ const STATUS_COLORS: Record<string, string> = {
   banned: "#7F1D1D",
 };
 
+type BanModal = { visible: boolean; userId: string; name: string };
+type PushModal = { visible: boolean; userId: string; name: string };
+
 export default function AdminUsersScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -42,12 +50,18 @@ export default function AdminUsersScreen() {
 
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [banModal, setBanModal] = useState<{ visible: boolean; userId: string; name: string }>({
-    visible: false, userId: "", name: "",
-  });
+
+  const [banModal, setBanModal] = useState<BanModal>({ visible: false, userId: "", name: "" });
   const [banReason, setBanReason] = useState("");
 
-  const { data, isLoading, refetch, isRefetching } = useGetAdminUsers({ search: query || undefined, limit: 30 });
+  const [pushModal, setPushModal] = useState<PushModal>({ visible: false, userId: "", name: "" });
+  const [pushTitle, setPushTitle] = useState("");
+  const [pushBody, setPushBody] = useState("");
+
+  const { data, isLoading, refetch, isRefetching } = useGetAdminUsers({
+    search: query || undefined,
+    limit: 30,
+  });
 
   const { mutate: banUser, isPending: banning } = useBanUser({
     mutation: {
@@ -61,12 +75,59 @@ export default function AdminUsersScreen() {
     },
   });
 
+  const { mutate: unbanUser, isPending: unbanning } = useUnbanUser({
+    mutation: {
+      onSuccess: () => {
+        Alert.alert("Desbanido", "Usuário desbanido. Status voltou para pendente.");
+        refetch();
+      },
+      onError: () => Alert.alert("Erro", "Não foi possível desbanir o usuário."),
+    },
+  });
+
+  const { mutate: sendPush, isPending: sendingPush } = useSendUserPushNotification({
+    mutation: {
+      onSuccess: () => {
+        setPushModal({ visible: false, userId: "", name: "" });
+        setPushTitle("");
+        setPushBody("");
+        Alert.alert("Enviado", "Notificação enviada com sucesso.");
+      },
+      onError: () => Alert.alert("Erro", "Não foi possível enviar a notificação."),
+    },
+  });
+
   const handleBanConfirm = () => {
-    if (!banReason.trim()) {
+    const cleanReason = banReason.trim().slice(0, 500);
+    if (!cleanReason) {
       Alert.alert("Atenção", "Informe o motivo do banimento.");
       return;
     }
-    banUser({ id: banModal.userId, data: { reason: banReason } });
+    banUser({ id: banModal.userId, data: { reason: cleanReason } });
+  };
+
+  const handleUnban = (userId: string, name: string) => {
+    Alert.alert(
+      "Desbanir usuário",
+      `Tem certeza que deseja desbanir ${name}? O status voltará para pendente.`,
+      [
+        { text: "Cancelar", style: "cancel" },
+        {
+          text: "Desbanir",
+          onPress: () => unbanUser({ id: userId }),
+        },
+      ],
+    );
+  };
+
+  const handlePushConfirm = () => {
+    const cleanTitle = pushTitle.trim().slice(0, 100);
+    const cleanBody = pushBody.trim().slice(0, 500);
+    if (!cleanTitle || !cleanBody) {
+      Alert.alert("Atenção", "Preencha o título e o corpo da notificação.");
+      return;
+    }
+    sendPush({ id: pushModal.userId, data: { title: cleanTitle, body: cleanBody } });
   };
 
   const users = data?.users ?? [];
@@ -95,6 +156,7 @@ export default function AdminUsersScreen() {
           onChangeText={setSearch}
           onSubmitEditing={() => setQuery(search)}
           returnKeyType="search"
+          maxLength={100}
         />
         {search.length > 0 && (
           <TouchableOpacity onPress={() => { setSearch(""); setQuery(""); }}>
@@ -153,15 +215,44 @@ export default function AdminUsersScreen() {
                 </View>
               </View>
 
-              {user.verificationStatus !== "banned" && (
+              {/* Action buttons */}
+              <View style={styles.actionsRow}>
+                {/* Push notification button — always visible */}
                 <TouchableOpacity
-                  style={[styles.banBtn, { borderColor: colors.destructive }]}
-                  onPress={() => setBanModal({ visible: true, userId: user.id, name: user.name })}
+                  style={[styles.actionBtn, { borderColor: colors.primary }]}
+                  onPress={() => setPushModal({ visible: true, userId: user.id, name: user.name })}
                 >
-                  <Feather name="slash" size={14} color={colors.destructive} />
-                  <Text style={[styles.banBtnText, { color: colors.destructive }]}>Banir permanentemente</Text>
+                  <Feather name="bell" size={13} color={colors.primary} />
+                  <Text style={[styles.actionBtnText, { color: colors.primary }]}>Push</Text>
                 </TouchableOpacity>
-              )}
+
+                {/* Ban or Unban */}
+                {user.verificationStatus !== "banned" ? (
+                  <TouchableOpacity
+                    style={[styles.actionBtn, { borderColor: colors.destructive }]}
+                    onPress={() => setBanModal({ visible: true, userId: user.id, name: user.name })}
+                  >
+                    <Feather name="slash" size={13} color={colors.destructive} />
+                    <Text style={[styles.actionBtnText, { color: colors.destructive }]}>Banir</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={[styles.actionBtn, { borderColor: colors.warning ?? "#F59E0B" }]}
+                    onPress={() => handleUnban(user.id, user.name)}
+                    disabled={unbanning}
+                  >
+                    {unbanning ? (
+                      <ActivityIndicator size="small" color={colors.warning ?? "#F59E0B"} />
+                    ) : (
+                      <>
+                        <Feather name="user-check" size={13} color={colors.warning ?? "#F59E0B"} />
+                        <Text style={[styles.actionBtnText, { color: colors.warning ?? "#F59E0B" }]}>Desbanir</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
+              </View>
+
               {user.verificationStatus === "banned" && (
                 <View style={[styles.bannedTag, { backgroundColor: "#7F1D1D" }]}>
                   <Feather name="slash" size={12} color="#fff" />
@@ -198,6 +289,7 @@ export default function AdminUsersScreen() {
               onChangeText={setBanReason}
               multiline
               numberOfLines={3}
+              maxLength={500}
             />
             <View style={styles.modalActions}>
               <TouchableOpacity
@@ -215,6 +307,58 @@ export default function AdminUsersScreen() {
                   <ActivityIndicator size="small" color="#fff" />
                 ) : (
                   <Text style={styles.confirmBtnText}>Banir</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Push notification modal */}
+      <Modal visible={pushModal.visible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+              🔔 Enviar notificação para {pushModal.name}
+            </Text>
+            <TextInput
+              style={[styles.input, { borderColor: colors.border, color: colors.foreground, backgroundColor: colors.secondary }]}
+              placeholder="Título da notificação..."
+              placeholderTextColor={colors.mutedForeground}
+              value={pushTitle}
+              onChangeText={setPushTitle}
+              maxLength={100}
+            />
+            <TextInput
+              style={[styles.input, styles.inputMultiline, { borderColor: colors.border, color: colors.foreground, backgroundColor: colors.secondary }]}
+              placeholder="Corpo da notificação..."
+              placeholderTextColor={colors.mutedForeground}
+              value={pushBody}
+              onChangeText={setPushBody}
+              multiline
+              numberOfLines={3}
+              maxLength={500}
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.cancelBtn, { borderColor: colors.border }]}
+                onPress={() => {
+                  setPushModal({ visible: false, userId: "", name: "" });
+                  setPushTitle("");
+                  setPushBody("");
+                }}
+              >
+                <Text style={[styles.cancelBtnText, { color: colors.foreground }]}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.confirmBtn, { backgroundColor: colors.primary }]}
+                onPress={handlePushConfirm}
+                disabled={sendingPush}
+              >
+                {sendingPush ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.confirmBtnText}>Enviar</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -247,21 +391,20 @@ const styles = StyleSheet.create({
   avatar: { width: 44, height: 44, borderRadius: 22, justifyContent: "center", alignItems: "center" },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
   userName: { fontSize: 15, fontFamily: "DMSans_600SemiBold" },
-  premiumTag: {
-    paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4,
-  },
+  premiumTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
   premiumTagText: { fontSize: 9, fontFamily: "Syne_700Bold", color: "#fff" },
   userMeta: { fontSize: 12, fontFamily: "DMSans_400Regular", marginTop: 1 },
   statusDot: { width: 10, height: 10, borderRadius: 5, marginTop: 4 },
   statsRow: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
   statPill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   statPillText: { fontSize: 11, fontFamily: "DMSans_600SemiBold" },
-  banBtn: {
-    flexDirection: "row", alignItems: "center", gap: 6,
-    paddingVertical: 10, paddingHorizontal: 14,
-    borderRadius: 10, borderWidth: 1, alignSelf: "flex-start",
+  actionsRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+  actionBtn: {
+    flexDirection: "row", alignItems: "center", gap: 5,
+    paddingVertical: 8, paddingHorizontal: 12,
+    borderRadius: 10, borderWidth: 1,
   },
-  banBtnText: { fontSize: 13, fontFamily: "DMSans_500Medium" },
+  actionBtnText: { fontSize: 12, fontFamily: "DMSans_500Medium" },
   bannedTag: {
     flexDirection: "row", alignItems: "center", gap: 4,
     paddingHorizontal: 10, paddingVertical: 5,
@@ -280,8 +423,8 @@ const styles = StyleSheet.create({
   input: {
     borderWidth: 1, borderRadius: 12, padding: 12,
     fontSize: 14, fontFamily: "DMSans_400Regular",
-    minHeight: 80, textAlignVertical: "top",
   },
+  inputMultiline: { minHeight: 80, textAlignVertical: "top" },
   modalActions: { flexDirection: "row", gap: 10, marginTop: 4 },
   cancelBtn: { flex: 1, alignItems: "center", paddingVertical: 14, borderRadius: 12, borderWidth: 1 },
   cancelBtnText: { fontSize: 15, fontFamily: "DMSans_500Medium" },
