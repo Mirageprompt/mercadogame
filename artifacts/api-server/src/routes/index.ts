@@ -14,23 +14,35 @@ import gamesRouter from "./games.js";
 import consignmentRouter from "./consignment.js";
 import featuredRouter from "./featured.js";
 import webhooksRouter from "./webhooks.js";
+import { authLimiter, createLimiter } from "../middlewares/rate-limit.js";
 
 const router: IRouter = Router();
 
+// Rotas publicas
 router.use(healthRouter);
-router.use("/auth", authRouter);
+router.use("/games", gamesRouter);
+
+// Autenticacao — limite mais restrito contra brute force
+router.use("/auth", authLimiter, authRouter);
+
+// Webhooks — sem rate limit global (recebe eventos de terceiros)
+router.use("/webhooks", webhooksRouter);
+
+// Rotas autenticadas — rate limit global herdado do app.ts
 router.use("/users", usersRouter);
-router.use("/listings", listingsRouter);
 router.use("/negotiations", negotiationsRouter);
 router.use("/chat", chatRouter);
 router.use("/reviews", reviewsRouter);
 router.use("/notifications", notificationsRouter);
 router.use("/gamification", gamificationRouter);
 router.use("/subscriptions", subscriptionsRouter);
-router.use("/admin", adminRouter);
-router.use("/games", gamesRouter);
 router.use("/consignments", consignmentRouter);
 router.use("/featured", featuredRouter);
-router.use("/webhooks", webhooksRouter);
+
+// Criacao de anuncios — limite adicional para evitar spam
+router.use("/listings", createLimiter, listingsRouter);
+
+// Admin — autenticacao verificada na propria rota
+router.use("/admin", adminRouter);
 
 export default router;

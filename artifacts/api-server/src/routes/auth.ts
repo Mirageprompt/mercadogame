@@ -9,11 +9,33 @@ import {
 import { eq, or } from "drizzle-orm";
 import { signToken } from "../lib/jwt.js";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
+// Hash falso usado para prevenir timing attack no login
+// (garante que o tempo de resposta seja igual independente de o user existir)
+const DUMMY_HASH = await bcrypt.hash("dummy_password_anti_timing_attack", 10);
+
 function generateReferralCode(): string {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sem caracteres confusos
+  let code = "";
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+function sanitizePhone(phone: string): string {
+  return phone.replace(/\D/g, "").slice(0, 11);
+}
+
+function sanitizeCpf(cpf: string): string {
+  return cpf.replace(/\D/g, "").slice(0, 11);
+}
+
+function sanitizeName(name: string): string {
+  return name.trim().slice(0, 120);
 }
 
 // POST /auth/register
@@ -22,77 +44,93 @@ router.post("/register", async (req, res) => {
     const { name, phone, cpf, password, referralCode: refCode } = req.body;
 
     if (!name || !phone || !cpf || !password) {
-      res.status(400).json({ error: "BadRequest", message: "All fields are required" });
+      res.status(400).json({ error: "BadRequest", message: "Todos os campos sao obrigatorios" });
       return;
     }
 
-    // Check if banned
+    // Validacao basica de tamanho para evitar inputs gigantes
+    if (typeof password !== "string" || password.length < 6 || password.length > 128) {
+      res.status(400).json({ error: "BadRequest", message: "Senha deve ter entre 6 e 128 caracteres" });
+      return;
+    }
+
+    const cleanPhone = sanitizePhone(String(phone));
+    const cleanCpf = sanitizeCpf(String(cpf));
+    const cleanName = sanitizeName(String(name));
+
+    if (cleanPhone.length < 10) {
+      res.status(400).json({ error: "BadRequest", message: "Telefone invalido" });
+      return;
+    }
+
+    if (cleanCpf.length !== 11) {
+      res.status(400).json({ error: "BadRequest", message: "CPF invalido" });
+      return;
+    }
+
+    // Verifica banimento por CPF ou telefone
     const banned = await db
-      .select()
+      .select({ id: banRecordsTable.id })
       .from(banRecordsTable)
-      .where(or(eq(banRecordsTable.cpf, cpf), eq(banRecordsTable.phone, phone)))
+      .where(or(eq(banRecordsTable.cpf, cleanCpf), eq(banRecordsTable.phone, cleanPhone)))
       .limit(1);
 
     if (banned.length > 0) {
-      res.status(403).json({ error: "Forbidden", message: "This CPF or phone is permanently banned" });
+      res.status(403).json({ error: "Forbidden", message: "Acesso negado" });
       return;
     }
 
-    // Check uniqueness
+    // Verifica duplicidade
     const existing = await db
-      .select()
+      .select({ id: usersTable.id })
       .from(usersTable)
-      .where(or(eq(usersTable.phone, phone), eq(usersTable.cpf, cpf)))
+      .where(or(eq(usersTable.phone, cleanPhone), eq(usersTable.cpf, cleanCpf)))
       .limit(1);
 
     if (existing.length > 0) {
-      res.status(409).json({ error: "Conflict", message: "Phone or CPF already registered" });
+      res.status(409).json({ error: "Conflict", message: "Telefone ou CPF ja cadastrado" });
       return;
     }
 
-    // Find referrer
+    // Busca referenciador
     let referredBy: string | undefined;
-    if (refCode) {
+    if (refCode && typeof refCode === "string") {
       const [referrer] = await db
         .select({ id: usersTable.id })
         .from(usersTable)
-        .where(eq(usersTable.referralCode, refCode))
+        .where(eq(usersTable.referralCode, refCode.trim().toUpperCase()))
         .limit(1);
       referredBy = referrer?.id;
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(password, 12); // custo 12 — bom equilibrio seguranca/performance
     const referralCode = generateReferralCode();
 
     const [user] = await db
       .insert(usersTable)
       .values({
-        name,
-        phone,
-        cpf,
+        name: cleanName,
+        phone: cleanPhone,
+        cpf: cleanCpf,
         passwordHash,
         referralCode,
         referredBy,
       })
       .returning();
 
-    // Grant registration XP
     await db.insert(xpEventsTable).values({
       userId: user.id,
       eventType: "registration",
       xpAmount: 0,
-      metadata: JSON.stringify({ note: "Account created, XP granted after verification" }),
+      metadata: JSON.stringify({ note: "Conta criada, XP liberado apos verificacao" }),
     });
 
     const token = signToken({ userId: user.id, role: user.role });
 
-    res.status(201).json({
-      token,
-      user: formatUser(user),
-    });
+    res.status(201).json({ token, user: formatUser(user) });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Registration failed" });
+    logger.error({ err }, "Erro no registro");
+    res.status(500).json({ error: "InternalError", message: "Falha no cadastro" });
   }
 });
 
@@ -102,44 +140,52 @@ router.post("/login", async (req, res) => {
     const { phone, password } = req.body;
 
     if (!phone || !password) {
-      res.status(400).json({ error: "BadRequest", message: "Phone and password are required" });
+      res.status(400).json({ error: "BadRequest", message: "Telefone e senha sao obrigatorios" });
       return;
     }
+
+    if (typeof password !== "string" || password.length > 128) {
+      res.status(400).json({ error: "BadRequest", message: "Dados invalidos" });
+      return;
+    }
+
+    const cleanPhone = sanitizePhone(String(phone));
 
     const [user] = await db
       .select()
       .from(usersTable)
-      .where(eq(usersTable.phone, phone))
+      .where(eq(usersTable.phone, cleanPhone))
       .limit(1);
 
-    if (!user) {
-      res.status(401).json({ error: "Unauthorized", message: "Invalid credentials" });
+    // ⚠️ Anti timing attack: sempre executa bcrypt.compare, mesmo sem usuario
+    // Isso impede que atacantes descubram quais numeros estao cadastrados
+    // medindo o tempo de resposta da API
+    const hashToCompare = user?.passwordHash ?? DUMMY_HASH;
+    const validPassword = await bcrypt.compare(String(password), hashToCompare);
+
+    if (!user || !validPassword) {
+      // Mensagem generica — nao revela se o telefone existe ou nao
+      res.status(401).json({ error: "Unauthorized", message: "Credenciais invalidas" });
       return;
     }
 
     if (user.verificationStatus === "banned") {
-      res.status(403).json({ error: "Forbidden", message: "Account is permanently banned" });
+      res.status(403).json({ error: "Forbidden", message: "Conta suspensa" });
       return;
     }
 
-    const validPassword = await bcrypt.compare(password, user.passwordHash);
-    if (!validPassword) {
-      res.status(401).json({ error: "Unauthorized", message: "Invalid credentials" });
-      return;
-    }
-
-    // Update last login
-    await db
-      .update(usersTable)
+    // Atualiza ultimo login em background (nao bloqueia resposta)
+    db.update(usersTable)
       .set({ lastLoginAt: new Date(), updatedAt: new Date() })
-      .where(eq(usersTable.id, user.id));
+      .where(eq(usersTable.id, user.id))
+      .catch((err) => logger.error({ err }, "Erro ao atualizar lastLoginAt"));
 
     const token = signToken({ userId: user.id, role: user.role });
 
     res.json({ token, user: formatUser(user) });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Login failed" });
+    logger.error({ err }, "Erro no login");
+    res.status(500).json({ error: "InternalError", message: "Falha no login" });
   }
 });
 
@@ -153,14 +199,14 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res) => {
       .limit(1);
 
     if (!user) {
-      res.status(404).json({ error: "NotFound", message: "User not found" });
+      res.status(404).json({ error: "NotFound", message: "Usuario nao encontrado" });
       return;
     }
 
     res.json(formatUser(user));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get user" });
+    logger.error({ err }, "Erro ao buscar usuario");
+    res.status(500).json({ error: "InternalError", message: "Falha ao buscar dados" });
   }
 });
 
@@ -168,14 +214,21 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res) => {
 router.post("/push-token", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const { token } = req.body;
+
+    if (!token || typeof token !== "string" || token.length > 200) {
+      res.status(400).json({ error: "BadRequest", message: "Token invalido" });
+      return;
+    }
+
     await db
       .update(usersTable)
       .set({ expoPushToken: token, updatedAt: new Date() })
       .where(eq(usersTable.id, req.user!.id));
 
-    res.json({ success: true, message: "Push token updated" });
-  } catch {
-    res.status(500).json({ error: "InternalError", message: "Failed to update push token" });
+    res.json({ success: true });
+  } catch (err) {
+    logger.error({ err }, "Erro ao salvar push token");
+    res.status(500).json({ error: "InternalError", message: "Falha ao salvar token" });
   }
 });
 
@@ -187,8 +240,8 @@ function formatUser(user: typeof usersTable.$inferSelect) {
     cpf: user.cpf,
     role: user.role,
     verificationStatus: user.verificationStatus,
-    profilePhotoUrl: user.profilePhotoUrl,
-    cardPhotoUrl: user.cardPhotoUrl,
+    profilePhotoUrl: user.profilePhotoUrl ?? null,
+    cardPhotoUrl: user.cardPhotoUrl ?? null,
     premiumUntil: user.premiumUntil?.toISOString() ?? null,
     xp: user.xp,
     sellerBadge: user.sellerBadge,

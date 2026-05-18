@@ -130,18 +130,17 @@ router.post(
 
       // Send push notification to user
       const [approvedUser] = await db
-        .select({ pushToken: usersTable.pushToken, name: usersTable.name })
+        .select({ expoPushToken: usersTable.expoPushToken, name: usersTable.name })
         .from(usersTable)
         .where(eq(usersTable.id, stringParam(req, 'userId')))
         .limit(1);
 
-      if (approvedUser?.pushToken) {
-        await sendPushNotification(
-          approvedUser.pushToken,
-          "🎉 Conta aprovada!",
-          `Parabéns, ${approvedUser.name}! Sua identidade foi verificada. Você já pode acessar o marketplace.`,
-          { type: "verification_approved" },
-        );
+      if (approvedUser?.expoPushToken) {
+        await sendPushNotification(approvedUser.expoPushToken, {
+          title: "🎉 Conta aprovada!",
+          body: `Parabéns, ${approvedUser.name}! Sua identidade foi verificada.`,
+          data: { type: "verification_approved" },
+        });
       }
 
       res.json({ success: true, message: "User approved" });
@@ -177,18 +176,17 @@ router.post(
 
       // Send push notification to user
       const [rejectedUser] = await db
-        .select({ pushToken: usersTable.pushToken, name: usersTable.name })
+        .select({ expoPushToken: usersTable.expoPushToken, name: usersTable.name })
         .from(usersTable)
         .where(eq(usersTable.id, stringParam(req, 'userId')))
         .limit(1);
 
-      if (rejectedUser?.pushToken) {
-        await sendPushNotification(
-          rejectedUser.pushToken,
-          "❌ Verificação reprovada",
-          `Olá, ${rejectedUser.name}. Sua verificação foi reprovada${reason ? `: ${reason}` : ""}. Tente novamente com uma foto mais clara do cartão.`,
-          { type: "verification_rejected", reason },
-        );
+      if (rejectedUser?.expoPushToken) {
+        await sendPushNotification(rejectedUser.expoPushToken, {
+          title: "❌ Verificação reprovada",
+          body: `Olá, ${rejectedUser.name}. Sua verificação foi reprovada${reason ? `: ${reason}` : ""}. Envie uma foto mais clara.`,
+          data: { type: "verification_rejected" },
+        });
       }
 
       res.json({ success: true, message: "User rejected" });

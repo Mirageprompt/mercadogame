@@ -2,9 +2,10 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { stringParam } from "../lib/params.js";
 import { chatMessagesTable, negotiationsTable, usersTable } from "@workspace/db/schema";
-import { eq, and, or, desc, ne } from "drizzle-orm";
+import { eq, and, or, desc } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { sendPushNotification } from "../services/push-notifications.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
@@ -65,7 +66,7 @@ router.get("/:negotiationId/messages", requireAuth, async (req: AuthenticatedReq
       page,
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro interno");
     res.status(500).json({ error: "InternalError", message: "Failed to get messages" });
   }
 });
@@ -127,9 +128,16 @@ router.post("/:negotiationId/messages", requireAuth, async (req: AuthenticatedRe
         .limit(1);
 
       if (otherUser?.expoPushToken) {
-        const senderName = req.user!.name ?? "Alguém";
+        // Busca nome do remetente para a notificacao
+        const [sender] = await db
+          .select({ name: usersTable.name })
+          .from(usersTable)
+          .where(eq(usersTable.id, req.user!.id))
+          .limit(1);
+
+        const senderName = sender?.name ?? "Alguem";
         const preview =
-          messageType === "image" ? "📷 Enviou uma imagem" : content.slice(0, 80);
+          messageType === "image" ? "📷 Imagem" : content.slice(0, 80);
 
         await sendPushNotification(otherUser.expoPushToken, {
           title: `💬 ${senderName}`,
@@ -138,10 +146,10 @@ router.post("/:negotiationId/messages", requireAuth, async (req: AuthenticatedRe
         });
       }
     } catch (pushErr) {
-      console.error("[Chat] Failed to send push notification:", pushErr);
+      logger.error({ err: pushErr }, "Erro ao enviar push notification do chat");
     }
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro ao enviar mensagem");
     res.status(500).json({ error: "InternalError", message: "Failed to send message" });
   }
 });
@@ -165,7 +173,7 @@ router.post("/:negotiationId/read", requireAuth, async (req: AuthenticatedReques
 
     res.json({ success: true });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Erro interno");
     res.status(500).json({ error: "InternalError", message: "Failed to mark messages as read" });
   }
 });
