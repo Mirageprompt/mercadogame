@@ -13,6 +13,7 @@ import {
   requireVerified,
   type AuthenticatedRequest,
 } from "../middlewares/auth.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
@@ -64,11 +65,14 @@ router.get("/", async (req, res) => {
       sortBy,
       page: pageStr,
       limit: limitStr,
+      offset: offsetStr,
     } = req.query as Record<string, string>;
 
-    const page = Math.max(1, Number(pageStr) || 1);
     const limit = Math.min(50, Number(limitStr) || 20);
-    const offset = (page - 1) * limit;
+    // Accept explicit offset OR compute from page (1-based)
+    const explicitOffset = offsetStr !== undefined ? Number(offsetStr) : null;
+    const page = Math.max(1, Number(pageStr) || 1);
+    const offset = explicitOffset !== null && explicitOffset >= 0 ? explicitOffset : (page - 1) * limit;
 
     const conditions = [eq(listingsTable.status, "active"), eq(listingsTable.isGaragem, false)];
 
@@ -77,12 +81,20 @@ router.get("/", async (req, res) => {
     if (category) conditions.push(eq(listingsTable.category, category as "car" | "property" | "kk"));
     if (minPrice) conditions.push(gte(listingsTable.price, minPrice));
     if (maxPrice) conditions.push(lte(listingsTable.price, maxPrice));
-    if (search) conditions.push(ilike(listingsTable.title, `%${search}%`));
+    if (search) conditions.push(ilike(listingsTable.title, `%${String(search).trim().slice(0, 100)}%`));
 
     let orderBy = desc(listingsTable.createdAt);
     if (sortBy === "price_asc") orderBy = asc(listingsTable.price);
     else if (sortBy === "price_desc") orderBy = desc(listingsTable.price);
     else if (sortBy === "featured") orderBy = desc(listingsTable.isFeatured);
+
+    // Total count for proper pagination
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(listingsTable)
+      .where(and(...conditions));
+
+    const total = Number(countRow?.count ?? 0);
 
     const listings = await db
       .select()
@@ -112,13 +124,13 @@ router.get("/", async (req, res) => {
 
     res.json({
       listings: listings.map((l) => formatListing(l, photosByListing[l.id] ?? [])),
-      total: listings.length,
-      page,
-      totalPages: Math.ceil(listings.length / limit),
+      total,
+      page: explicitOffset !== null ? Math.floor(offset / limit) + 1 : page,
+      totalPages: Math.ceil(total / limit),
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get listings" });
+    logger.error({ err }, "Erro ao buscar listings");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -134,6 +146,13 @@ router.get("/garagem", async (req, res) => {
     if (gameId) conditions.push(eq(listingsTable.gameId, Number(gameId)));
     if (cityId) conditions.push(eq(listingsTable.cityId, Number(cityId)));
     if (category) conditions.push(eq(listingsTable.category, category as "car" | "property" | "kk"));
+
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(listingsTable)
+      .where(and(...conditions));
+
+    const total = Number(countRow?.count ?? 0);
 
     const listings = await db
       .select()
@@ -163,20 +182,20 @@ router.get("/garagem", async (req, res) => {
 
     res.json({
       listings: listings.map((l) => formatListing(l, photosByListing[l.id] ?? [])),
-      total: listings.length,
+      total,
       page,
-      totalPages: Math.ceil(listings.length / limit),
+      totalPages: Math.ceil(total / limit),
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get garagem" });
+    logger.error({ err }, "Erro ao buscar garagem");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // GET /listings/mine
 router.get("/mine", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const status = req.query["status"] as string | undefined;
+    const status = req.query["status"] ? String(req.query["status"]).trim() : undefined;
     const conditions = [eq(listingsTable.userId, req.user!.id)];
     if (status) conditions.push(eq(listingsTable.status, status as "active" | "paused" | "sold" | "deleted"));
 
@@ -211,8 +230,8 @@ router.get("/mine", requireAuth, async (req: AuthenticatedRequest, res) => {
       totalPages: 1,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get listings" });
+    logger.error({ err }, "Erro ao buscar meus listings");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -222,11 +241,11 @@ router.get("/:id", async (req, res) => {
     const [listing] = await db
       .select()
       .from(listingsTable)
-      .where(eq(listingsTable.id, stringParam(req, 'id')))
+      .where(eq(listingsTable.id, stringParam(req, "id")))
       .limit(1);
 
     if (!listing) {
-      res.status(404).json({ error: "NotFound", message: "Listing not found" });
+      res.status(404).json({ error: "NotFound", message: "Anúncio não encontrado." });
       return;
     }
 
@@ -241,7 +260,6 @@ router.get("/:id", async (req, res) => {
       .where(eq(usersTable.id, listing.userId))
       .limit(1);
 
-    // Increment views
     await db
       .update(listingsTable)
       .set({ views: listing.views + 1 })
@@ -274,18 +292,54 @@ router.get("/:id", async (req, res) => {
       sellerIsOnline: false,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get listing" });
+    logger.error({ err }, "Erro ao buscar listing");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // POST /listings
 router.post("/", requireVerified, async (req: AuthenticatedRequest, res) => {
   try {
-    const { gameId, cityId, category, title, description, price, photoUrls } = req.body;
+    const {
+      gameId,
+      cityId,
+      category: rawCategory,
+      title: rawTitle,
+      description: rawDescription,
+      price: rawPrice,
+      photoUrls,
+    } = req.body as {
+      gameId?: unknown;
+      cityId?: unknown;
+      category?: unknown;
+      title?: unknown;
+      description?: unknown;
+      price?: unknown;
+      photoUrls?: unknown;
+    };
 
-    if (!gameId || !cityId || !category || !title || !description || !price) {
-      res.status(400).json({ error: "BadRequest", message: "All fields are required" });
+    // Sanitize inputs
+    const cleanTitle = rawTitle ? String(rawTitle).trim().slice(0, 100) : "";
+    const cleanDescription = rawDescription ? String(rawDescription).trim().slice(0, 2000) : "";
+    const cleanCategory = rawCategory ? String(rawCategory).trim() as "car" | "property" | "kk" : "" as "car";
+    const gameIdNum = Number(gameId);
+    const cityIdNum = cityId !== undefined && cityId !== null ? Number(cityId) : 0;
+    const priceNum = Number(rawPrice);
+
+    if (!cleanTitle || cleanTitle.length < 2) {
+      res.status(400).json({ error: "BadRequest", message: "Título é obrigatório (mín. 2 caracteres)." });
+      return;
+    }
+    if (!["car", "property", "kk"].includes(cleanCategory)) {
+      res.status(400).json({ error: "BadRequest", message: "Categoria inválida." });
+      return;
+    }
+    if (!Number.isInteger(gameIdNum) || gameIdNum <= 0) {
+      res.status(400).json({ error: "BadRequest", message: "Jogo é obrigatório." });
+      return;
+    }
+    if (!Number.isFinite(priceNum) || priceNum <= 0) {
+      res.status(400).json({ error: "BadRequest", message: "Preço inválido." });
       return;
     }
 
@@ -299,53 +353,50 @@ router.post("/", requireVerified, async (req: AuthenticatedRequest, res) => {
     const isPremium = user?.premiumUntil ? user.premiumUntil > new Date() : false;
 
     if (!isPremium) {
-      const activeListings = await db
-        .select()
+      const [activeCount] = await db
+        .select({ count: sql<number>`count(*)` })
         .from(listingsTable)
-        .where(
-          and(
-            eq(listingsTable.userId, req.user!.id),
-            eq(listingsTable.status, "active"),
-          ),
-        );
+        .where(and(eq(listingsTable.userId, req.user!.id), eq(listingsTable.status, "active")));
 
-      if (activeListings.length >= 3) {
+      if (Number(activeCount?.count ?? 0) >= 3) {
         res.status(403).json({
           error: "ListingLimitReached",
-          message: "Free plan allows maximum 3 active listings. Upgrade to Premium for unlimited listings.",
+          message: "Plano gratuito permite até 3 anúncios ativos. Faça upgrade para o Premium.",
+          code: "PLAN_LIMIT_EXCEEDED",
         });
         return;
       }
     }
 
-    const listingCode = generateListingCode(category);
+    const listingCode = generateListingCode(cleanCategory);
 
     const [listing] = await db
       .insert(listingsTable)
       .values({
         userId: req.user!.id,
-        gameId: Number(gameId),
-        cityId: Number(cityId),
-        category: category as "car" | "property" | "kk",
+        gameId: gameIdNum,
+        cityId: cityIdNum > 0 ? cityIdNum : 0,
+        category: cleanCategory,
         listingCode,
-        title,
-        description,
-        price: String(price),
+        title: cleanTitle,
+        description: cleanDescription,
+        price: String(priceNum),
       })
       .returning();
 
-    // photoUrls may be Cloudinary URLs or data URIs — upload data URIs if needed
+    // Upload photos if provided (filter data URIs and https:// URLs only)
     const resolvedUrls: string[] = [];
-    if (photoUrls?.length > 0) {
-      for (const raw of photoUrls as string[]) {
-        if (raw.startsWith("data:")) {
+    if (Array.isArray(photoUrls) && photoUrls.length > 0) {
+      for (const raw of photoUrls.slice(0, 10) as string[]) {
+        if (typeof raw !== "string") continue;
+        if (raw.startsWith("data:image/")) {
           try {
             const uploaded = await uploadImage(raw, "mercadogame/listings");
             resolvedUrls.push(uploaded.url);
-          } catch {
-            resolvedUrls.push(raw);
+          } catch (uploadErr) {
+            logger.error({ uploadErr }, "Falha ao fazer upload de foto");
           }
-        } else {
+        } else if (raw.startsWith("https://")) {
           resolvedUrls.push(raw);
         }
       }
@@ -355,61 +406,76 @@ router.post("/", requireVerified, async (req: AuthenticatedRequest, res) => {
     if (resolvedUrls.length > 0) {
       photos = await db
         .insert(listingPhotosTable)
-        .values(
-          resolvedUrls.map((url: string, i: number) => ({
-            listingId: listing!.id,
-            url,
-            order: i,
-          })),
-        )
+        .values(resolvedUrls.map((url, i) => ({ listingId: listing!.id, url, order: i })))
         .returning();
     }
 
     res.status(201).json(formatListing(listing!, photos));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to create listing" });
+    logger.error({ err }, "Erro ao criar listing");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // PUT /listings/:id
 router.put("/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const listingId = stringParam(req, "id");
+
     const [listing] = await db
       .select()
       .from(listingsTable)
-      .where(and(eq(listingsTable.id, stringParam(req, 'id')), eq(listingsTable.userId, req.user!.id)))
+      .where(and(eq(listingsTable.id, listingId), eq(listingsTable.userId, req.user!.id)))
       .limit(1);
 
     if (!listing) {
-      res.status(404).json({ error: "NotFound", message: "Listing not found" });
+      res.status(404).json({ error: "NotFound", message: "Anúncio não encontrado." });
       return;
     }
 
-    const { title, description, price, status, photoUrls } = req.body;
+    const { title: rawTitle, description: rawDescription, price: rawPrice, status: rawStatus, photoUrls } = req.body as {
+      title?: unknown;
+      description?: unknown;
+      price?: unknown;
+      status?: unknown;
+      photoUrls?: unknown;
+    };
+
     const updates: Partial<typeof listingsTable.$inferInsert> = { updatedAt: new Date() };
-    if (title) updates.title = title;
-    if (description) updates.description = description;
-    if (price) updates.price = String(price);
-    if (status) updates.status = status;
+    if (rawTitle) updates.title = String(rawTitle).trim().slice(0, 100);
+    if (rawDescription !== undefined) updates.description = String(rawDescription).trim().slice(0, 2000);
+    if (rawPrice) {
+      const priceNum = Number(rawPrice);
+      if (!Number.isFinite(priceNum) || priceNum <= 0) {
+        res.status(400).json({ error: "BadRequest", message: "Preço inválido." });
+        return;
+      }
+      updates.price = String(priceNum);
+    }
+    if (rawStatus && ["active", "paused", "sold", "deleted"].includes(String(rawStatus))) {
+      updates.status = String(rawStatus) as "active" | "paused" | "sold" | "deleted";
+    }
 
     const [updated] = await db
       .update(listingsTable)
       .set(updates)
-      .where(eq(listingsTable.id, stringParam(req, 'id')))
+      .where(eq(listingsTable.id, listingId))
       .returning();
 
     let photos = await db
       .select()
       .from(listingPhotosTable)
-      .where(eq(listingPhotosTable.listingId, stringParam(req, 'id')));
+      .where(eq(listingPhotosTable.listingId, listingId));
 
-    if (photoUrls) {
-      await db.delete(listingPhotosTable).where(eq(listingPhotosTable.listingId, stringParam(req, 'id')));
-      if (photoUrls.length > 0) {
+    if (Array.isArray(photoUrls)) {
+      await db.delete(listingPhotosTable).where(eq(listingPhotosTable.listingId, listingId));
+      const safeUrls = (photoUrls as string[])
+        .filter((u) => typeof u === "string" && u.startsWith("https://"))
+        .slice(0, 10);
+      if (safeUrls.length > 0) {
         photos = await db
           .insert(listingPhotosTable)
-          .values(photoUrls.map((url: string, i: number) => ({ listingId: stringParam(req, 'id'), url, order: i })))
+          .values(safeUrls.map((url, i) => ({ listingId, url, order: i })))
           .returning();
       } else {
         photos = [];
@@ -418,8 +484,8 @@ router.put("/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
 
     res.json(formatListing(updated!, photos));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to update listing" });
+    logger.error({ err }, "Erro ao atualizar listing");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -429,11 +495,12 @@ router.delete("/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
     await db
       .update(listingsTable)
       .set({ status: "deleted", updatedAt: new Date() })
-      .where(and(eq(listingsTable.id, stringParam(req, 'id')), eq(listingsTable.userId, req.user!.id)));
+      .where(and(eq(listingsTable.id, stringParam(req, "id")), eq(listingsTable.userId, req.user!.id)));
 
-    res.json({ success: true, message: "Listing deleted" });
-  } catch {
-    res.status(500).json({ error: "InternalError", message: "Failed to delete listing" });
+    res.json({ success: true, message: "Anúncio removido." });
+  } catch (err) {
+    logger.error({ err }, "Erro ao deletar listing");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 

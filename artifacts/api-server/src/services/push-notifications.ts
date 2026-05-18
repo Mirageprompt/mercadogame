@@ -1,4 +1,5 @@
 import { Expo, type ExpoPushMessage } from "expo-server-sdk";
+import { logger } from "../lib/logger.js";
 
 const expo = new Expo();
 
@@ -13,7 +14,7 @@ export async function sendPushNotification(
   payload: PushPayload,
 ): Promise<void> {
   if (!Expo.isExpoPushToken(expoPushToken)) {
-    console.warn(`[Push] Invalid Expo push token: ${expoPushToken}`);
+    logger.warn({ expoPushToken }, "[Push] Token inválido");
     return;
   }
 
@@ -31,12 +32,12 @@ export async function sendPushNotification(
       const receipts = await expo.sendPushNotificationsAsync(chunk);
       for (const receipt of receipts) {
         if (receipt.status === "error") {
-          console.error("[Push] Delivery error:", receipt.message);
+          logger.error({ message: receipt.message, details: receipt.details }, "[Push] Erro de entrega");
         }
       }
     }
   } catch (err) {
-    console.error("[Push] Failed to send notification:", err);
+    logger.error({ err }, "[Push] Falha ao enviar notificação");
   }
 }
 
@@ -62,6 +63,6 @@ export async function sendPushNotifications(
       await expo.sendPushNotificationsAsync(chunk);
     }
   } catch (err) {
-    console.error("[Push] Failed to send bulk notifications:", err);
+    logger.error({ err }, "[Push] Falha ao enviar notificações em lote");
   }
 }

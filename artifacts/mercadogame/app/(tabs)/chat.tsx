@@ -13,7 +13,8 @@ import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/contexts/AuthContext";
 import { useGetMyNegotiations } from "@workspace/api-client-react";
-import { subscribeToUnreadCount } from "@/services/firebase";
+import { subscribeToUnreadCount, getFirebaseDB } from "@/services/firebase";
+import { ref, onValue } from "firebase/database";
 
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
@@ -34,11 +35,9 @@ export default function ChatScreen() {
 
     // We subscribe to the full unread node for this user
     // unread/{userId} = { [negotiationId]: count }
-    const { getFirebaseDB } = require("@/services/firebase");
     const db = getFirebaseDB();
     if (!db) return;
 
-    const { ref, onValue } = require("firebase/database");
     const unreadRef = ref(db, `unread/${user.id}`);
     const unsub = onValue(unreadRef, (snapshot: any) => {
       const data = snapshot.val() as Record<string, number> | null;

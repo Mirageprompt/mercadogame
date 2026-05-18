@@ -9,6 +9,7 @@ import {
   Alert,
   ActivityIndicator,
   Platform,
+  Image,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -16,6 +17,7 @@ import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiUrl } from "@/lib/api-url";
+import * as ImagePicker from "expo-image-picker";
 
 export default function EditProfileScreen() {
   const insets = useSafeAreaInsets();
@@ -25,9 +27,38 @@ export default function EditProfileScreen() {
 
   const [name, setName] = useState(user?.name ?? "");
   const [profilePhotoUrl, setProfilePhotoUrl] = useState(user?.profilePhotoUrl ?? "");
+  const [pendingPhotoDataUri, setPendingPhotoDataUri] = useState<string | null>(null);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const paddingTop = insets.top + (Platform.OS === "web" ? 16 : 0);
+
+  async function handlePickPhoto() {
+    setPickingPhoto(true);
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Permissão necessária", "Permita o acesso à galeria para alterar sua foto.");
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+        base64: true,
+      });
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        const mimeType = asset.mimeType ?? "image/jpeg";
+        setPendingPhotoDataUri(`data:${mimeType};base64,${asset.base64}`);
+      }
+    } catch {
+      Alert.alert("Erro", "Não foi possível selecionar a foto. Tente novamente.");
+    } finally {
+      setPickingPhoto(false);
+    }
+  }
 
   async function handleSave() {
     const trimmed = name.trim();
@@ -37,7 +68,7 @@ export default function EditProfileScreen() {
     }
 
     const cleanUrl = profilePhotoUrl.trim();
-    if (cleanUrl && !cleanUrl.startsWith("https://")) {
+    if (cleanUrl && !cleanUrl.startsWith("https://") && !pendingPhotoDataUri) {
       Alert.alert("URL inválida", "A URL da foto deve começar com https://");
       return;
     }
@@ -45,7 +76,11 @@ export default function EditProfileScreen() {
     setSaving(true);
     try {
       const body: Record<string, string> = { name: trimmed };
-      if (cleanUrl) body.profilePhotoUrl = cleanUrl;
+      if (pendingPhotoDataUri) {
+        body.profilePhotoDataUri = pendingPhotoDataUri;
+      } else if (cleanUrl) {
+        body.profilePhotoUrl = cleanUrl;
+      }
 
       const res = await fetch(`${getApiUrl()}/api/users/me`, {
         method: "PUT",
@@ -100,13 +135,29 @@ export default function EditProfileScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Avatar placeholder */}
+        {/* Avatar */}
         <View style={styles.avatarSection}>
-          <View style={[styles.avatar, { backgroundColor: colors.secondary }]}>
-            <Feather name="user" size={44} color={colors.mutedForeground} />
-          </View>
+          <TouchableOpacity onPress={handlePickPhoto} disabled={pickingPhoto} style={styles.avatarWrapper}>
+            {pendingPhotoDataUri || profilePhotoUrl ? (
+              <Image
+                source={{ uri: pendingPhotoDataUri ?? profilePhotoUrl }}
+                style={styles.avatar}
+              />
+            ) : (
+              <View style={[styles.avatar, { backgroundColor: colors.secondary }]}>
+                <Feather name="user" size={44} color={colors.mutedForeground} />
+              </View>
+            )}
+            <View style={[styles.avatarEditBadge, { backgroundColor: colors.primary }]}>
+              {pickingPhoto ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Feather name="camera" size={14} color="#fff" />
+              )}
+            </View>
+          </TouchableOpacity>
           <Text style={[styles.avatarHint, { color: colors.mutedForeground }]}>
-            Cole a URL da foto abaixo
+            Toque para alterar a foto
           </Text>
         </View>
 
@@ -151,7 +202,7 @@ export default function EditProfileScreen() {
           <View style={[styles.infoCard, { backgroundColor: `${colors.primary}15`, borderColor: `${colors.primary}30` }]}>
             <Feather name="info" size={14} color={colors.primary} />
             <Text style={[styles.infoText, { color: colors.primary }]}>
-              Upload de foto via câmera será disponibilizado em breve.
+              Ou cole uma URL abaixo. A galeria tem prioridade sobre a URL ao salvar.
             </Text>
           </View>
 
@@ -197,10 +248,21 @@ const styles = StyleSheet.create({
   saveBtnText: { fontSize: 14, fontFamily: "DMSans_600SemiBold", color: "#fff" },
   content: { padding: 16, gap: 16 },
   avatarSection: { alignItems: "center", paddingVertical: 16, gap: 10 },
+  avatarWrapper: { position: "relative" },
   avatar: {
     width: 88,
     height: 88,
     borderRadius: 44,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  avatarEditBadge: {
+    position: "absolute",
+    bottom: 0,
+    right: 0,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     justifyContent: "center",
     alignItems: "center",
   },

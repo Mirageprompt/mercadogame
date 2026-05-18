@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { stringParam } from "../lib/params.js";
-import { consignmentItemsTable, usersTable, subscriptionsTable } from "@workspace/db/schema";
+import { consignmentItemsTable, usersTable } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
@@ -42,8 +43,8 @@ router.get("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       total: items.length,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get consignments" });
+    logger.error({ err }, "Erro ao buscar consignações");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -54,12 +55,11 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
     if (!isPremium) {
       res.status(403).json({
         error: "PremiumRequired",
-        message: "Garagem consignment requires a Premium subscription",
+        message: "A Garagem requer assinatura Premium.",
       });
       return;
     }
 
-    // Check slot limit (max 5)
     const activeItems = await db
       .select()
       .from(consignmentItemsTable)
@@ -73,14 +73,36 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
     if (activeItems.length >= 5) {
       res.status(403).json({
         error: "SlotLimitReached",
-        message: "Maximum 5 active consignment items allowed",
+        message: "Limite de 5 itens ativos na Garagem.",
       });
       return;
     }
 
-    const { title, description, minPrice, maxPrice, ownerPixKey } = req.body;
+    // Sanitize inputs
+    const title = req.body.title ? String(req.body.title).trim().slice(0, 120) : "";
+    const description = req.body.description ? String(req.body.description).trim().slice(0, 2000) : "";
+    const ownerPixKey = req.body.ownerPixKey ? String(req.body.ownerPixKey).trim().slice(0, 200) : "";
+    const minPrice = Number(req.body.minPrice);
+    const maxPrice = Number(req.body.maxPrice);
 
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
+    if (!title || title.length < 3) {
+      res.status(400).json({ error: "BadRequest", message: "Título é obrigatório (mín. 3 caracteres)." });
+      return;
+    }
+    if (!ownerPixKey) {
+      res.status(400).json({ error: "BadRequest", message: "Chave PIX é obrigatória." });
+      return;
+    }
+    if (!Number.isFinite(minPrice) || minPrice <= 0) {
+      res.status(400).json({ error: "BadRequest", message: "Preço mínimo inválido." });
+      return;
+    }
+    if (!Number.isFinite(maxPrice) || maxPrice <= 0 || maxPrice < minPrice) {
+      res.status(400).json({ error: "BadRequest", message: "Preço máximo inválido ou menor que o mínimo." });
+      return;
+    }
+
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
     const [item] = await db
       .insert(consignmentItemsTable)
@@ -110,8 +132,8 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       expiresAt: item!.expiresAt.toISOString(),
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to create consignment" });
+    logger.error({ err }, "Erro ao criar consignação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -123,14 +145,15 @@ router.delete("/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
       .set({ status: "returned" })
       .where(
         and(
-          eq(consignmentItemsTable.id, stringParam(req, 'id')),
+          eq(consignmentItemsTable.id, stringParam(req, "id")),
           eq(consignmentItemsTable.ownerId, req.user!.id),
         ),
       );
 
-    res.json({ success: true, message: "Return requested" });
-  } catch {
-    res.status(500).json({ error: "InternalError", message: "Failed to request return" });
+    res.json({ success: true, message: "Devolução solicitada." });
+  } catch (err) {
+    logger.error({ err }, "Erro ao solicitar devolução");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 

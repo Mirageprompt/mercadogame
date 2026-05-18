@@ -11,13 +11,14 @@ import {
 import { eq, and, or, desc, sql } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { createPixPayment } from "../services/mercadopago.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
 function getPlatformFeePct(user: typeof usersTable.$inferSelect): number {
   const isPremium = user.premiumUntil ? user.premiumUntil > new Date() : false;
-  if (user.sellerBadge === "legendary") return isPremium ? 5 : 5;
-  if (user.sellerBadge === "diamond") return isPremium ? 8 : 8;
+  if (user.sellerBadge === "legendary") return 5;
+  if (user.sellerBadge === "diamond") return 8;
   if (isPremium) return 10;
   return 12;
 }
@@ -58,9 +59,9 @@ function formatNegotiation(
 // POST /negotiations
 router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { listingId } = req.body;
+    const listingId = req.body.listingId ? String(req.body.listingId).trim().slice(0, 100) : "";
     if (!listingId) {
-      res.status(400).json({ error: "BadRequest", message: "listingId is required" });
+      res.status(400).json({ error: "BadRequest", message: "listingId é obrigatório." });
       return;
     }
 
@@ -71,12 +72,12 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       .limit(1);
 
     if (!listing) {
-      res.status(404).json({ error: "NotFound", message: "Listing not found or inactive" });
+      res.status(404).json({ error: "NotFound", message: "Anúncio não encontrado ou inativo." });
       return;
     }
 
     if (listing.userId === req.user!.id) {
-      res.status(400).json({ error: "BadRequest", message: "Cannot buy your own listing" });
+      res.status(400).json({ error: "BadRequest", message: "Não é possível comprar seu próprio anúncio." });
       return;
     }
 
@@ -87,7 +88,7 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       .limit(1);
 
     if (!seller) {
-      res.status(404).json({ error: "NotFound", message: "Seller not found" });
+      res.status(404).json({ error: "NotFound", message: "Vendedor não encontrado." });
       return;
     }
 
@@ -96,7 +97,6 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
     const feeAmount = (amount * feePct) / 100;
     const netAmount = amount - feeAmount;
 
-    // 5 minute acceptance window
     const acceptanceDeadline = new Date(Date.now() + 5 * 60 * 1000);
 
     const [negotiation] = await db
@@ -116,8 +116,8 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
 
     res.status(201).json(formatNegotiation(negotiation!));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to create negotiation" });
+    logger.error({ err }, "Erro ao criar negociação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -135,6 +135,13 @@ router.get("/mine", requireAuth, async (req: AuthenticatedRequest, res) => {
       ),
     ];
 
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(negotiationsTable)
+      .where(and(...conditions));
+
+    const total = Number(countRow?.count ?? 0);
+
     const negotiations = await db
       .select()
       .from(negotiationsTable)
@@ -145,13 +152,13 @@ router.get("/mine", requireAuth, async (req: AuthenticatedRequest, res) => {
 
     res.json({
       negotiations: negotiations.map((n) => formatNegotiation(n)),
-      total: negotiations.length,
+      total,
       page,
-      totalPages: Math.ceil(negotiations.length / limit),
+      totalPages: Math.ceil(total / limit),
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get negotiations" });
+    logger.error({ err }, "Erro ao buscar negociações");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -161,30 +168,29 @@ router.get("/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
-      .where(eq(negotiationsTable.id, stringParam(req, 'id')))
+      .where(eq(negotiationsTable.id, stringParam(req, "id")))
       .limit(1);
 
     if (!negotiation) {
-      res.status(404).json({ error: "NotFound", message: "Negotiation not found" });
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
       return;
     }
 
     if (negotiation.buyerId !== req.user!.id && negotiation.sellerId !== req.user!.id && req.user!.role !== "admin") {
-      res.status(403).json({ error: "Forbidden", message: "Access denied" });
+      res.status(403).json({ error: "Forbidden", message: "Acesso negado." });
       return;
     }
 
     res.json(formatNegotiation(negotiation));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to get negotiation" });
+    logger.error({ err }, "Erro ao buscar negociação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // POST /negotiations/:id/accept
 router.post("/:id/accept", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    // Busca negociação
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
@@ -192,16 +198,15 @@ router.post("/:id/accept", requireAuth, async (req: AuthenticatedRequest, res) =
       .limit(1);
 
     if (!negotiation) {
-      res.status(404).json({ error: "NotFound", message: "Negotiation not found" });
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
       return;
     }
 
     if (negotiation.status !== "pending_acceptance") {
-      res.status(400).json({ error: "BadRequest", message: "Negotiation cannot be accepted" });
+      res.status(400).json({ error: "BadRequest", message: "Negociação não pode ser aceita no estado atual." });
       return;
     }
 
-    // Busca dados do comprador (CPF obrigatório para o PIX)
     const [buyer] = await db
       .select({ name: usersTable.name, cpf: usersTable.cpf })
       .from(usersTable)
@@ -209,18 +214,16 @@ router.post("/:id/accept", requireAuth, async (req: AuthenticatedRequest, res) =
       .limit(1);
 
     if (!buyer) {
-      res.status(404).json({ error: "NotFound", message: "Buyer not found" });
+      res.status(404).json({ error: "NotFound", message: "Comprador não encontrado." });
       return;
     }
 
-    // Busca título do anúncio para a descrição do pagamento
     const [listing] = await db
       .select({ title: listingsTable.title })
       .from(listingsTable)
       .where(eq(listingsTable.id, negotiation.listingId))
       .limit(1);
 
-    // Gera o pagamento PIX real via Mercado Pago
     const pix = await createPixPayment({
       negotiationId: negotiation.id,
       amount: Number(negotiation.amount),
@@ -246,8 +249,8 @@ router.post("/:id/accept", requireAuth, async (req: AuthenticatedRequest, res) =
       .returning();
 
     res.json(formatNegotiation(updated!));
-  } catch (err: any) {
-    console.error("[accept] Erro ao gerar PIX:", err?.message ?? err);
+  } catch (err) {
+    logger.error({ err }, "Erro ao gerar PIX");
     res.status(500).json({ error: "InternalError", message: "Falha ao gerar o PIX. Tente novamente." });
   }
 });
@@ -258,11 +261,11 @@ router.post("/:id/reject", requireAuth, async (req: AuthenticatedRequest, res) =
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
-      .where(and(eq(negotiationsTable.id, stringParam(req, 'id')), eq(negotiationsTable.sellerId, req.user!.id)))
+      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.sellerId, req.user!.id)))
       .limit(1);
 
     if (!negotiation || negotiation.status !== "pending_acceptance") {
-      res.status(400).json({ error: "BadRequest", message: "Cannot reject negotiation" });
+      res.status(400).json({ error: "BadRequest", message: "Negociação não pode ser rejeitada." });
       return;
     }
 
@@ -273,73 +276,64 @@ router.post("/:id/reject", requireAuth, async (req: AuthenticatedRequest, res) =
       .returning();
 
     res.json(formatNegotiation(updated!));
-  } catch {
-    res.status(500).json({ error: "InternalError", message: "Failed to reject negotiation" });
+  } catch (err) {
+    logger.error({ err }, "Erro ao rejeitar negociação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
-// POST /negotiations/:id/pix-confirm — marks PIX as received (pix_pending → pix_confirmed)
+// POST /negotiations/:id/pix-confirm
 router.post("/:id/pix-confirm", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
-      .where(
-        and(
-          eq(negotiationsTable.id, stringParam(req, "id")),
-          eq(negotiationsTable.buyerId, req.user!.id),
-        ),
-      )
+      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.buyerId, req.user!.id)))
       .limit(1);
 
     if (!negotiation) {
-      res.status(404).json({ error: "NotFound", message: "Negotiation not found" });
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
       return;
     }
 
     if (negotiation.status !== "pix_pending") {
-      res.status(400).json({ error: "BadRequest", message: "PIX is not pending on this negotiation" });
+      res.status(400).json({ error: "BadRequest", message: "PIX não está pendente nesta negociação." });
       return;
     }
 
     const [updated] = await db
       .update(negotiationsTable)
-      .set({
-        status: "pix_confirmed",
-        paidAt: new Date(),
-        updatedAt: new Date(),
-      })
+      .set({ status: "pix_confirmed", paidAt: new Date(), updatedAt: new Date() })
       .where(eq(negotiationsTable.id, negotiation.id))
       .returning();
 
     res.json(formatNegotiation(updated!));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to confirm PIX" });
+    logger.error({ err }, "Erro ao confirmar PIX");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // POST /negotiations/:id/proof
 router.post("/:id/proof", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { screenshotUrl } = req.body;
-    if (!screenshotUrl) {
-      res.status(400).json({ error: "BadRequest", message: "screenshotUrl is required" });
+    const screenshotUrl = req.body.screenshotUrl ? String(req.body.screenshotUrl).trim().slice(0, 500) : "";
+    if (!screenshotUrl || !screenshotUrl.startsWith("https://")) {
+      res.status(400).json({ error: "BadRequest", message: "screenshotUrl deve ser uma URL https:// válida." });
       return;
     }
 
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
-      .where(and(eq(negotiationsTable.id, stringParam(req, 'id')), eq(negotiationsTable.sellerId, req.user!.id)))
+      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.sellerId, req.user!.id)))
       .limit(1);
 
     if (!negotiation || negotiation.status !== "pix_confirmed") {
-      res.status(400).json({ error: "BadRequest", message: "Cannot submit proof at this stage" });
+      res.status(400).json({ error: "BadRequest", message: "Não é possível enviar comprovante neste estágio." });
       return;
     }
 
-    // Auto-release in 15 minutes if buyer does not confirm
     const autoReleaseAt = new Date(Date.now() + 15 * 60 * 1000);
 
     const [updated] = await db
@@ -356,8 +350,8 @@ router.post("/:id/proof", requireAuth, async (req: AuthenticatedRequest, res) =>
 
     res.json(formatNegotiation(updated!));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to submit proof" });
+    logger.error({ err }, "Erro ao enviar comprovante");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -367,11 +361,11 @@ router.post("/:id/confirm", requireAuth, async (req: AuthenticatedRequest, res) 
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
-      .where(and(eq(negotiationsTable.id, stringParam(req, 'id')), eq(negotiationsTable.buyerId, req.user!.id)))
+      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.buyerId, req.user!.id)))
       .limit(1);
 
     if (!negotiation || negotiation.status !== "proof_sent") {
-      res.status(400).json({ error: "BadRequest", message: "Cannot confirm at this stage" });
+      res.status(400).json({ error: "BadRequest", message: "Não é possível confirmar neste estágio." });
       return;
     }
 
@@ -386,13 +380,11 @@ router.post("/:id/confirm", requireAuth, async (req: AuthenticatedRequest, res) 
       .where(eq(negotiationsTable.id, negotiation.id))
       .returning();
 
-    // Update listing to sold
     await db
       .update(listingsTable)
       .set({ status: "sold", updatedAt: new Date() })
       .where(eq(listingsTable.id, negotiation.listingId));
 
-    // Increment seller completed negotiations count
     await db
       .update(usersTable)
       .set({
@@ -403,8 +395,8 @@ router.post("/:id/confirm", requireAuth, async (req: AuthenticatedRequest, res) 
 
     res.json(formatNegotiation(updated!));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to confirm negotiation" });
+    logger.error({ err }, "Erro ao confirmar negociação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
@@ -415,22 +407,19 @@ router.post("/:id/cancel", requireAuth, async (req: AuthenticatedRequest, res) =
       .select()
       .from(negotiationsTable)
       .where(and(
-        eq(negotiationsTable.id, stringParam(req, 'id')),
-        or(
-          eq(negotiationsTable.buyerId, req.user!.id),
-          eq(negotiationsTable.sellerId, req.user!.id),
-        ),
+        eq(negotiationsTable.id, stringParam(req, "id")),
+        or(eq(negotiationsTable.buyerId, req.user!.id), eq(negotiationsTable.sellerId, req.user!.id)),
       ))
       .limit(1);
 
     if (!negotiation) {
-      res.status(404).json({ error: "NotFound", message: "Negotiation not found" });
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
       return;
     }
 
     const cancellableStatuses = ["pending_acceptance", "accepted", "pix_pending"];
     if (!cancellableStatuses.includes(negotiation.status)) {
-      res.status(400).json({ error: "BadRequest", message: "Negotiation cannot be cancelled at this stage" });
+      res.status(400).json({ error: "BadRequest", message: "Negociação não pode ser cancelada neste estágio." });
       return;
     }
 
@@ -441,29 +430,36 @@ router.post("/:id/cancel", requireAuth, async (req: AuthenticatedRequest, res) =
       .returning();
 
     res.json(formatNegotiation(updated!));
-  } catch {
-    res.status(500).json({ error: "InternalError", message: "Failed to cancel negotiation" });
+  } catch (err) {
+    logger.error({ err }, "Erro ao cancelar negociação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
 // POST /negotiations/:id/dispute
 router.post("/:id/dispute", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { reason, evidenceUrls } = req.body;
+    const reason = req.body.reason ? String(req.body.reason).trim().slice(0, 1000) : "";
+    const evidenceUrls = Array.isArray(req.body.evidenceUrls)
+      ? (req.body.evidenceUrls as string[]).filter((u) => typeof u === "string" && u.startsWith("https://")).slice(0, 5)
+      : null;
+
+    if (!reason) {
+      res.status(400).json({ error: "BadRequest", message: "Motivo da disputa é obrigatório." });
+      return;
+    }
+
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
       .where(and(
-        eq(negotiationsTable.id, stringParam(req, 'id')),
-        or(
-          eq(negotiationsTable.buyerId, req.user!.id),
-          eq(negotiationsTable.sellerId, req.user!.id),
-        ),
+        eq(negotiationsTable.id, stringParam(req, "id")),
+        or(eq(negotiationsTable.buyerId, req.user!.id), eq(negotiationsTable.sellerId, req.user!.id)),
       ))
       .limit(1);
 
     if (!negotiation) {
-      res.status(404).json({ error: "NotFound", message: "Negotiation not found" });
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
       return;
     }
 
@@ -482,8 +478,8 @@ router.post("/:id/dispute", requireAuth, async (req: AuthenticatedRequest, res) 
 
     res.json(formatNegotiation(updated!));
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to open dispute" });
+    logger.error({ err }, "Erro ao abrir disputa");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 

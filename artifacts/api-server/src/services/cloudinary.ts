@@ -1,4 +1,5 @@
 import { v2 as cloudinary } from "cloudinary";
+import { logger } from "../lib/logger.js";
 
 let configured = false;
 
@@ -10,15 +11,13 @@ function ensureConfigured(): boolean {
   const apiSecret = process.env["CLOUDINARY_API_SECRET"];
 
   if (!cloudName || !apiKey || !apiSecret) {
-    console.warn(
-      "[Cloudinary] CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET not set — uploads disabled.",
-    );
+    logger.warn("[Cloudinary] Variáveis de ambiente não configuradas — uploads desabilitados.");
     return false;
   }
 
   cloudinary.config({ cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret });
   configured = true;
-  console.log("[Cloudinary] SDK configured.");
+  logger.info("[Cloudinary] SDK configurado.");
   return true;
 }
 
@@ -27,12 +26,9 @@ export interface UploadResult {
   publicId: string;
 }
 
-export async function uploadImage(
-  dataUri: string,
-  folder: string,
-): Promise<UploadResult> {
+export async function uploadImage(dataUri: string, folder: string): Promise<UploadResult> {
   if (!ensureConfigured()) {
-    throw new Error("Cloudinary is not configured.");
+    throw new Error("Cloudinary não configurado.");
   }
 
   const result = await cloudinary.uploader.upload(dataUri, {

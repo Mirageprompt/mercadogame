@@ -1,22 +1,21 @@
 import admin from "firebase-admin";
 import fs from "fs";
 import path from "path";
+import { logger } from "../lib/logger.js";
 
 let firebaseApp: admin.app.App | null = null;
 
 function loadServiceAccountJson(): string | null {
-  // Option 1: inline JSON string (Replit / production)
   const inline = process.env["FIREBASE_SERVICE_ACCOUNT_JSON"];
   if (inline) return inline;
 
-  // Option 2: path to file (local development)
   const filePath = process.env["FIREBASE_SERVICE_ACCOUNT_PATH"];
   if (filePath) {
     try {
       const resolved = path.resolve(filePath);
       return fs.readFileSync(resolved, "utf8");
     } catch (err) {
-      console.warn("[Firebase] Could not read service account file:", err);
+      logger.warn({ err }, "[Firebase] Não foi possível ler o arquivo de service account");
     }
   }
 
@@ -29,9 +28,7 @@ export function getFirebaseApp(): admin.app.App | null {
   const serviceAccountJson = loadServiceAccountJson();
 
   if (!serviceAccountJson) {
-    console.warn(
-      "[Firebase] No service account configured — Firebase Admin SDK disabled.",
-    );
+    logger.warn("[Firebase] Nenhum service account configurado — Firebase Admin SDK desabilitado.");
     return null;
   }
 
@@ -41,10 +38,10 @@ export function getFirebaseApp(): admin.app.App | null {
       credential: admin.credential.cert(serviceAccount),
       databaseURL: process.env["FIREBASE_DATABASE_URL"],
     });
-    console.log("[Firebase] Admin SDK initialized.");
+    logger.info("[Firebase] Admin SDK inicializado.");
     return firebaseApp;
   } catch (err) {
-    console.error("[Firebase] Failed to initialize Admin SDK:", err);
+    logger.error({ err }, "[Firebase] Falha ao inicializar Admin SDK");
     return null;
   }
 }
@@ -66,6 +63,6 @@ export function setUserOnlinePresence(userId: string, online: boolean): void {
       lastSeen: admin.database.ServerValue.TIMESTAMP,
     })
     .catch((err: unknown) => {
-      console.error("[Firebase] Failed to update presence:", err);
+      logger.error({ err }, "[Firebase] Falha ao atualizar presença");
     });
 }

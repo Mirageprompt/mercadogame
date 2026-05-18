@@ -1,11 +1,12 @@
 import { MercadoPagoConfig, Payment, PreApproval } from "mercadopago";
 import { createHmac } from "crypto";
+import { logger } from "../lib/logger.js";
 
 // ─── Client ───────────────────────────────────────────────────────────────────
 
 const accessToken = process.env["MP_ACCESS_TOKEN"];
 if (!accessToken) {
-  console.warn("[MercadoPago] MP_ACCESS_TOKEN não configurado — PIX real desabilitado");
+  logger.warn("[MercadoPago] MP_ACCESS_TOKEN não configurado — PIX real desabilitado");
 }
 
 const client = accessToken
@@ -148,7 +149,10 @@ export function verifyWebhookSignature(params: {
   dataId: string;
 }): boolean {
   const secret = process.env["MP_WEBHOOK_SECRET"];
-  if (!secret) return true; // sem secret configurado, aceita tudo (dev)
+  if (!secret) {
+    logger.warn("[MercadoPago] MP_WEBHOOK_SECRET não configurado — webhook rejeitado");
+    return false;
+  }
 
   const { xSignature, xRequestId, dataId } = params;
   if (!xSignature) return false;

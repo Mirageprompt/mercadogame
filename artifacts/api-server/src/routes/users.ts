@@ -86,7 +86,7 @@ router.post("/me/push-token", requireAuth, async (req: AuthenticatedRequest, res
 // PUT /users/me
 router.put("/me", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { name, profilePhotoUrl } = req.body;
+    const { name, profilePhotoUrl, profilePhotoDataUri } = req.body;
     const updates: Partial<typeof usersTable.$inferInsert> = { updatedAt: new Date() };
 
     if (name !== undefined) {
@@ -98,7 +98,22 @@ router.put("/me", requireAuth, async (req: AuthenticatedRequest, res) => {
       updates.name = cleanName;
     }
 
-    if (profilePhotoUrl !== undefined) {
+    if (profilePhotoDataUri !== undefined) {
+      // Accept base64 data URI and upload to Cloudinary
+      const cleanDataUri = String(profilePhotoDataUri).trim();
+      if (!cleanDataUri.startsWith("data:image/")) {
+        res.status(400).json({ error: "BadRequest", message: "dataUri de foto inválido." });
+        return;
+      }
+      try {
+        const result = await uploadImage(cleanDataUri, "mercadogame/profile-photos");
+        updates.profilePhotoUrl = result.url;
+      } catch (uploadErr) {
+        logger.error({ uploadErr }, "Falha ao fazer upload de foto de perfil");
+        res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+        return;
+      }
+    } else if (profilePhotoUrl !== undefined) {
       const cleanUrl = String(profilePhotoUrl).trim().slice(0, 500);
       // Aceita vazio (remover foto) ou URL válida começando com https://
       if (cleanUrl && !cleanUrl.startsWith("https://")) {

@@ -46,6 +46,7 @@ function RootLayoutNav() {
       <Stack.Screen name="profile" />
       <Stack.Screen name="missions" />
       <Stack.Screen name="premium" />
+      <Stack.Screen name="consignment" />
       <Stack.Screen name="+not-found" />
     </Stack>
   );

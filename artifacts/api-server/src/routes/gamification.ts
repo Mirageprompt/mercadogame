@@ -82,7 +82,21 @@ router.get("/rankings", async (req, res) => {
               : u.xp,
     }));
 
-    res.json({ category: category ?? "xp", entries, myPosition: null });
+    // Calcular posição do usuário autenticado (se token presente)
+    let myPosition: number | null = null;
+    const authHeader = (req as Record<string, unknown> & { headers: Record<string, string> }).headers?.authorization;
+    if (authHeader?.startsWith("Bearer ")) {
+      try {
+        const { verifyToken } = await import("../lib/jwt.js");
+        const payload = verifyToken(authHeader.slice(7));
+        const idx = entries.findIndex((e) => e.userId === payload.userId);
+        myPosition = idx >= 0 ? idx + 1 : null;
+      } catch {
+        // token inválido ou ausente — posição não calculada
+      }
+    }
+
+    res.json({ category: category ?? "xp", entries, myPosition });
   } catch (err) {
     logger.error({ err }, "Erro em /gamification");
     res.status(500).json({ error: "InternalError", message: "Failed to get rankings" });
@@ -175,6 +189,13 @@ router.get("/xp-history", requireAuth, async (req: AuthenticatedRequest, res) =>
       .where(eq(usersTable.id, req.user!.id))
       .limit(1);
 
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(xpEventsTable)
+      .where(eq(xpEventsTable.userId, req.user!.id));
+
+    const total = Number(countRow?.count ?? 0);
+
     const events = await db
       .select()
       .from(xpEventsTable)
@@ -190,10 +211,10 @@ router.get("/xp-history", requireAuth, async (req: AuthenticatedRequest, res) =>
         xpAmount: e.xpAmount,
         createdAt: e.createdAt.toISOString(),
       })),
-      total: events.length,
+      total,
       totalXp: user?.xp ?? 0,
       page,
-      totalPages: Math.ceil(events.length / limit),
+      totalPages: Math.ceil(total / limit),
     });
   } catch (err) {
     logger.error({ err }, "Erro em /gamification");

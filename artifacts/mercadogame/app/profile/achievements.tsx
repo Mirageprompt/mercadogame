@@ -14,6 +14,7 @@ import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiUrl } from "@/lib/api-url";
+import { useGetMyAchievements } from "@workspace/api-client-react";
 
 interface XpEvent {
   id: string;
@@ -69,6 +70,8 @@ export default function AchievementsScreen() {
   const [xpHistory, setXpHistory] = useState<XpEvent[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const { data: achievementsData, isLoading: achievementsLoading } = useGetMyAchievements();
+
   const paddingTop = insets.top + (Platform.OS === "web" ? 16 : 0);
   const xpInfo = getXpLevel(user?.xp ?? 0);
   const sellerBadge = BADGE_INFO[user?.sellerBadge ?? "none"] ?? BADGE_INFO.none!;
@@ -94,64 +97,70 @@ export default function AchievementsScreen() {
     fetchHistory();
   }, [user, token]);
 
-  const ACHIEVEMENTS = [
+  // Backend achievements (real DB data)
+  const backendAchievements = achievementsData?.achievements ?? [];
+
+  // Fallback client-side achievements (always shown if backend has none yet)
+  const fallbackAchievements = [
     {
       id: "verified",
-      icon: "shield" as const,
-      label: "Identidade Verificada",
+      iconName: "shield",
+      name: "Identidade Verificada",
       description: "Conta verificada pela equipe MercadoGame",
       unlocked: user?.verificationStatus === "approved",
+      unlockedAt: null,
     },
     {
       id: "first_sale",
-      icon: "shopping-bag" as const,
-      label: "Primeiro Passo",
+      iconName: "shopping-bag",
+      name: "Primeiro Passo",
       description: "Conclua sua primeira venda",
       unlocked: (user?.sellerNegotiationsCount ?? 0) > 0,
+      unlockedAt: null,
     },
     {
       id: "seller_5",
-      icon: "trending-up" as const,
-      label: "Vendedor",
+      iconName: "trending-up",
+      name: "Vendedor",
       description: "5 vendas concluídas",
       unlocked: (user?.sellerNegotiationsCount ?? 0) >= 5,
+      unlockedAt: null,
     },
     {
       id: "buyer_5",
-      icon: "shopping-cart" as const,
-      label: "Comprador",
+      iconName: "shopping-cart",
+      name: "Comprador",
       description: "5 compras concluídas",
       unlocked: (user?.buyerNegotiationsCount ?? 0) >= 5,
-    },
-    {
-      id: "seller_20",
-      icon: "award" as const,
-      label: "Veterano",
-      description: "20 vendas concluídas",
-      unlocked: (user?.sellerNegotiationsCount ?? 0) >= 20,
+      unlockedAt: null,
     },
     {
       id: "streak_7",
-      icon: "zap" as const,
-      label: "Dedicação",
+      iconName: "zap",
+      name: "Dedicação",
       description: "7 dias consecutivos de acesso",
       unlocked: (user?.loginStreak ?? 0) >= 7,
+      unlockedAt: null,
     },
     {
       id: "premium",
-      icon: "star" as const,
-      label: "Membro Premium",
+      iconName: "star",
+      name: "Membro Premium",
       description: "Assine o plano Premium",
       unlocked: !!(user?.premiumUntil && new Date(user.premiumUntil) > new Date()),
+      unlockedAt: null,
     },
     {
       id: "xp_500",
-      icon: "cpu" as const,
-      label: "Power User",
+      iconName: "cpu",
+      name: "Power User",
       description: "Acumule 500 XP",
       unlocked: (user?.xp ?? 0) >= 500,
+      unlockedAt: null,
     },
   ];
+
+  const ACHIEVEMENTS = backendAchievements.length > 0 ? backendAchievements : fallbackAchievements;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -220,40 +229,54 @@ export default function AchievementsScreen() {
         </View>
 
         {/* Achievements grid */}
-        <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Conquistas</Text>
-        <View style={styles.achievementsGrid}>
-          {ACHIEVEMENTS.map((a) => (
-            <View
-              key={a.id}
-              style={[
-                styles.achievementCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: a.unlocked ? `${colors.primary}60` : colors.border,
-                  opacity: a.unlocked ? 1 : 0.5,
-                },
-              ]}
-            >
-              <View style={[styles.achievementIcon, {
-                backgroundColor: a.unlocked ? `${colors.primary}20` : colors.secondary,
-              }]}>
-                <Feather name={a.icon} size={22} color={a.unlocked ? colors.primary : colors.mutedForeground} />
-              </View>
-              <Text style={[styles.achievementLabel, { color: colors.foreground }]} numberOfLines={1}>
-                {a.label}
-              </Text>
-              <Text style={[styles.achievementDesc, { color: colors.mutedForeground }]} numberOfLines={2}>
-                {a.description}
-              </Text>
-              {a.unlocked && (
-                <View style={[styles.unlockedBadge, { backgroundColor: `${colors.success}20` }]}>
-                  <Feather name="check" size={10} color={colors.success} />
-                  <Text style={[styles.unlockedText, { color: colors.success }]}>Desbloqueada</Text>
-                </View>
-              )}
-            </View>
-          ))}
+        <View style={styles.achievementsSectionHeader}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Conquistas</Text>
+          {achievementsData && (
+            <Text style={[styles.achievementsCount, { color: colors.mutedForeground }]}>
+              {achievementsData.unlockedCount}/{achievementsData.totalCount}
+            </Text>
+          )}
         </View>
+        {achievementsLoading ? (
+          <ActivityIndicator color={colors.primary} style={{ marginTop: 8 }} />
+        ) : (
+          <View style={styles.achievementsGrid}>
+            {ACHIEVEMENTS.map((a) => {
+              const iconName = (a.iconName ?? "award") as "award";
+              return (
+                <View
+                  key={a.id}
+                  style={[
+                    styles.achievementCard,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: a.unlocked ? `${colors.primary}60` : colors.border,
+                      opacity: a.unlocked ? 1 : 0.5,
+                    },
+                  ]}
+                >
+                  <View style={[styles.achievementIcon, {
+                    backgroundColor: a.unlocked ? `${colors.primary}20` : colors.secondary,
+                  }]}>
+                    <Feather name={iconName} size={22} color={a.unlocked ? colors.primary : colors.mutedForeground} />
+                  </View>
+                  <Text style={[styles.achievementLabel, { color: colors.foreground }]} numberOfLines={1}>
+                    {a.name}
+                  </Text>
+                  <Text style={[styles.achievementDesc, { color: colors.mutedForeground }]} numberOfLines={2}>
+                    {a.description}
+                  </Text>
+                  {a.unlocked && (
+                    <View style={[styles.unlockedBadge, { backgroundColor: `${colors.success}20` }]}>
+                      <Feather name="check" size={10} color={colors.success} />
+                      <Text style={[styles.unlockedText, { color: colors.success }]}>Desbloqueada</Text>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
 
         {/* XP History */}
         <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Histórico de XP</Text>
@@ -332,6 +355,8 @@ const styles = StyleSheet.create({
   badgeCardLabel: { fontSize: 11, fontFamily: "DMSans_400Regular", textTransform: "uppercase" },
   badgeCardName: { fontSize: 14, fontFamily: "Syne_700Bold" },
   badgeCardDesc: { fontSize: 10, fontFamily: "DMSans_400Regular", textAlign: "center", lineHeight: 14 },
+  achievementsSectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  achievementsCount: { fontSize: 13, fontFamily: "DMSans_500Medium" },
   achievementsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   achievementCard: {
     width: "47%",

@@ -9,12 +9,15 @@ import {
   Platform,
   Alert,
   Modal,
+  Image,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { useCreateListing, useGetGames, useGetGameCities } from "@workspace/api-client-react";
+import * as ImagePicker from "expo-image-picker";
 
 type Category = "car" | "property" | "kk";
 
@@ -30,6 +33,8 @@ export default function CreateListingScreen() {
   const [selectedGameId, setSelectedGameId] = useState<string>("");
   const [selectedCityId, setSelectedCityId] = useState<string>("");
 
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
   const [upsellModal, setUpsellModal] = useState(false);
 
   const { data: gamesData } = useGetGames();
@@ -42,9 +47,52 @@ export default function CreateListingScreen() {
 
   const paddingTop = insets.top + (Platform.OS === "web" ? 67 : 0);
 
+  async function handlePickPhoto() {
+    if (photos.length >= 5) {
+      Alert.alert("Limite atingido", "Você pode adicionar no máximo 5 fotos.");
+      return;
+    }
+
+    setPickingPhoto(true);
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Permissão necessária", "Permita o acesso à galeria para adicionar fotos.");
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        quality: 0.7,
+        base64: true,
+      });
+
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        const mimeType = asset.mimeType ?? "image/jpeg";
+        const dataUri = `data:${mimeType};base64,${asset.base64}`;
+        setPhotos((prev) => [...prev, dataUri]);
+      }
+    } catch {
+      Alert.alert("Erro", "Não foi possível selecionar a foto. Tente novamente.");
+    } finally {
+      setPickingPhoto(false);
+    }
+  }
+
+  function handleRemovePhoto(index: number) {
+    setPhotos((prev) => prev.filter((_, i) => i !== index));
+  }
+
   function handleSubmit() {
     if (!title || !price || !selectedGameId) {
       Alert.alert("Atenção", "Preencha todos os campos obrigatórios");
+      return;
+    }
+
+    if (cities.length > 0 && !selectedCityId) {
+      Alert.alert("Atenção", "Selecione uma cidade para o anúncio.");
       return;
     }
 
@@ -56,8 +104,8 @@ export default function CreateListingScreen() {
           price: Number(price.replace(/\D/g, "")),
           category,
           gameId: Number(selectedGameId),
-          cityId: selectedCityId ? Number(selectedCityId) : 0,
-          photoUrls: [],
+          cityId: selectedCityId ? Number(selectedCityId) : undefined,
+          photoUrls: photos,
         },
       },
       {
@@ -202,6 +250,44 @@ export default function CreateListingScreen() {
                 )}
               </TouchableOpacity>
             ))}
+          </View>
+        </View>
+
+        {/* Photos */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+            Fotos ({photos.length}/5)
+          </Text>
+          <View style={styles.photoRow}>
+            {photos.map((uri, idx) => (
+              <View key={idx} style={[styles.photoThumb, { borderColor: colors.border }]}>
+                <Image source={{ uri }} style={styles.photoImg} resizeMode="cover" />
+                <TouchableOpacity
+                  style={[styles.photoRemove, { backgroundColor: colors.destructive ?? "#e53e3e" }]}
+                  onPress={() => handleRemovePhoto(idx)}
+                >
+                  <Feather name="x" size={12} color="#fff" />
+                </TouchableOpacity>
+              </View>
+            ))}
+            {photos.length < 5 && (
+              <TouchableOpacity
+                style={[styles.photoAdd, { backgroundColor: colors.card, borderColor: colors.border }]}
+                onPress={handlePickPhoto}
+                disabled={pickingPhoto}
+              >
+                {pickingPhoto ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <>
+                    <Feather name="camera" size={22} color={colors.mutedForeground} />
+                    <Text style={[styles.photoAddText, { color: colors.mutedForeground }]}>
+                      Adicionar
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
@@ -424,4 +510,35 @@ const styles = StyleSheet.create({
   upsellBtnText: { fontSize: 16, fontFamily: "DMSans_600SemiBold", color: "#fff" },
   upsellCancel: { paddingVertical: 4 },
   upsellCancelText: { fontSize: 14, fontFamily: "DMSans_400Regular" },
+  photoRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  photoThumb: {
+    width: 80,
+    height: 80,
+    borderRadius: 10,
+    borderWidth: 1,
+    overflow: "hidden",
+    position: "relative",
+  },
+  photoImg: { width: "100%", height: "100%" },
+  photoRemove: {
+    position: "absolute",
+    top: 4,
+    right: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  photoAdd: {
+    width: 80,
+    height: 80,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 4,
+  },
+  photoAddText: { fontSize: 10, fontFamily: "DMSans_500Medium" },
 });

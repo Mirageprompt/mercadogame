@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import { featuredListingsTable, listingsTable } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
+import { logger } from "../lib/logger.js";
 
 const router = Router();
 
@@ -21,10 +22,11 @@ const FEATURED_DURATIONS: Record<string, number> = {
 // POST /featured
 router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const { listingId, planType } = req.body;
+    const listingId = req.body.listingId ? String(req.body.listingId).trim().slice(0, 100) : "";
+    const planType = req.body.planType ? String(req.body.planType).trim() : "";
 
     if (!listingId || !planType || !FEATURED_PRICES[planType]) {
-      res.status(400).json({ error: "BadRequest", message: "Invalid request" });
+      res.status(400).json({ error: "BadRequest", message: "listingId e planType válidos são obrigatórios." });
       return;
     }
 
@@ -35,7 +37,7 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       .limit(1);
 
     if (!listing) {
-      res.status(404).json({ error: "NotFound", message: "Listing not found" });
+      res.status(404).json({ error: "NotFound", message: "Anúncio não encontrado." });
       return;
     }
 
@@ -48,13 +50,13 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       expiresAt,
     });
 
-    // TODO: Integrate Mercado Pago payment
+    // TODO: Integrar pagamento via Mercado Pago
     res.status(201).json({
       paymentUrl: `https://www.mercadopago.com.br/checkout/featured-${listingId}`,
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "InternalError", message: "Failed to purchase featured" });
+    logger.error({ err }, "Erro ao comprar destaque");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });
 
