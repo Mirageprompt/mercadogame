@@ -74,8 +74,10 @@ coverage/
 .pnpm-store/
 .pnpm/
 
-# --- Agents / IA (nao commitar metadados de ferramentas) ---
+# --- Ferramentas de desenvolvimento local (nunca commitar) ---
 .agents/
+CLAUDE.md
+.claude/
 
 # --- Misc ---
 .cache/
