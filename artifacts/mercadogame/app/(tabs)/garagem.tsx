@@ -7,15 +7,18 @@ import {
   TouchableOpacity,
   Platform,
   ActivityIndicator,
+  Image,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { useGetGaragem } from "@workspace/api-client-react";
 
 export default function GaragemScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const router = useRouter();
   const [category, setCategory] = useState<"car" | "property" | "kk" | undefined>();
 
   const { data, isLoading, refetch } = useGetGaragem({
@@ -93,33 +96,42 @@ export default function GaragemScreen() {
           contentContainerStyle={[styles.listContent, { paddingBottom }]}
           onRefresh={refetch}
           refreshing={isLoading}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              style={[styles.itemCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-            >
-              <View style={[styles.itemPhoto, { backgroundColor: colors.secondary }]}>
-                <Feather name="image" size={24} color={colors.mutedForeground} />
-              </View>
-              <View style={styles.itemInfo}>
-                <Text style={[styles.itemTitle, { color: colors.foreground }]} numberOfLines={2}>
-                  {item.title}
-                </Text>
-                <Text style={[styles.itemPrice, { color: colors.primary }]}>
-                  R$ {Number(item.price).toLocaleString("pt-BR")}
-                </Text>
-                <View style={styles.itemMeta}>
-                  <View style={[styles.garagemBadge, { backgroundColor: `${colors.accent}20` }]}>
-                    <Feather name="shield" size={12} color={colors.accent} />
-                    <Text style={[styles.garagemBadgeText, { color: colors.accent }]}>Garagem</Text>
-                  </View>
-                  <Text style={[styles.itemCode, { color: colors.mutedForeground }]}>
-                    {item.listingCode}
-                  </Text>
+          renderItem={({ item }) => {
+            const firstPhoto = item.photos?.[0]?.url ?? null;
+            return (
+              <TouchableOpacity
+                style={[styles.itemCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                onPress={() => router.push(`/listing/${item.id}` as any)}
+                activeOpacity={0.75}
+              >
+                <View style={[styles.itemPhoto, { backgroundColor: colors.secondary }]}>
+                  {firstPhoto ? (
+                    <Image source={{ uri: firstPhoto }} style={styles.itemPhotoImg} resizeMode="cover" />
+                  ) : (
+                    <Feather name="image" size={24} color={colors.mutedForeground} />
+                  )}
                 </View>
-              </View>
-              <Feather name="chevron-right" size={18} color={colors.mutedForeground} />
-            </TouchableOpacity>
-          )}
+                <View style={styles.itemInfo}>
+                  <Text style={[styles.itemTitle, { color: colors.foreground }]} numberOfLines={2}>
+                    {item.title}
+                  </Text>
+                  <Text style={[styles.itemPrice, { color: colors.primary }]}>
+                    R$ {Number(item.price).toLocaleString("pt-BR")}
+                  </Text>
+                  <View style={styles.itemMeta}>
+                    <View style={[styles.garagemBadge, { backgroundColor: `${colors.accent}20` }]}>
+                      <Feather name="shield" size={12} color={colors.accent} />
+                      <Text style={[styles.garagemBadgeText, { color: colors.accent }]}>Garagem</Text>
+                    </View>
+                    <Text style={[styles.itemCode, { color: colors.mutedForeground }]}>
+                      {item.listingCode}
+                    </Text>
+                  </View>
+                </View>
+                <Feather name="chevron-right" size={18} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            );
+          }}
         />
       )}
     </View>
@@ -164,7 +176,9 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     justifyContent: "center",
     alignItems: "center",
+    overflow: "hidden",
   },
+  itemPhotoImg: { width: "100%", height: "100%" },
   itemInfo: { flex: 1, gap: 4 },
   itemTitle: { fontSize: 14, fontFamily: "DMSans_600SemiBold", lineHeight: 20 },
   itemPrice: { fontSize: 16, fontFamily: "Syne_700Bold" },

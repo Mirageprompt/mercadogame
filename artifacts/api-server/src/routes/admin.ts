@@ -562,7 +562,7 @@ router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedReque
 
     const priceNum = Number(price);
     const gameIdNum = Number(gameId);
-    const cityIdNum = Number(cityId);
+    const cityIdNum = Number(cityId) || 0; // cityId é opcional
 
     if (!priceNum || priceNum <= 0 || !Number.isFinite(priceNum)) {
       res.status(400).json({ error: "BadRequest", message: "Preço inválido." });
@@ -570,10 +570,6 @@ router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedReque
     }
     if (!Number.isInteger(gameIdNum) || gameIdNum <= 0) {
       res.status(400).json({ error: "BadRequest", message: "gameId inválido." });
-      return;
-    }
-    if (!Number.isInteger(cityIdNum) || cityIdNum <= 0) {
-      res.status(400).json({ error: "BadRequest", message: "cityId inválido." });
       return;
     }
 
@@ -600,7 +596,7 @@ router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedReque
       .values({
         userId: item.authorizedSellerId ?? item.ownerId,
         gameId: gameIdNum,
-        cityId: cityIdNum,
+        cityId: cityIdNum > 0 ? cityIdNum : null,
         category: "kk",
         listingCode,
         title: item.title,
@@ -630,11 +626,25 @@ router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedReque
 
     await db
       .update(consignmentItemsTable)
-      .set({
-        status: "listed",
-        listingId: listing!.id,
-      })
+      .set({ status: "listed", listingId: listing!.id })
       .where(eq(consignmentItemsTable.id, item.id));
+
+    // Notificar o dono do item
+    const [owner] = await db
+      .select({ expoPushToken: usersTable.expoPushToken, name: usersTable.name })
+      .from(usersTable)
+      .where(eq(usersTable.id, item.ownerId))
+      .limit(1);
+
+    if (owner?.expoPushToken) {
+      await sendPushNotification(owner.expoPushToken, {
+        title: "📦 Seu item foi publicado na Garagem!",
+        body: `"${item.title.slice(0, 60)}" já está disponível no marketplace.`,
+        data: { type: "garagem_published", listingId: listing!.id, screen: `/listing/${listing!.id}` },
+      }).catch(() => {});
+    }
+
+    logger.info({ itemId, listingId: listing!.id, listingCode }, "Garagem item publicado");
 
     res.json({
       success: true,
