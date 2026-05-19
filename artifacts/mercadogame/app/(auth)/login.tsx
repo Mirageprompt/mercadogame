@@ -158,6 +158,15 @@ export default function LoginScreen() {
             {loading ? "Entrando..." : "Entrar"}
           </Text>
         </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.forgotBtn}
+          onPress={() => router.push("/(auth)/forgot-password")}
+        >
+          <Text style={[styles.forgotText, { color: colors.mutedForeground }]}>
+            Esqueci minha senha
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.footer}>
@@ -225,6 +234,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: "DMSans_600SemiBold",
   },
+  forgotBtn: { alignItems: "center", paddingVertical: 4 },
+  forgotText: { fontSize: 13, fontFamily: "DMSans_400Regular" },
   footer: {
     flexDirection: "row",
     justifyContent: "center",

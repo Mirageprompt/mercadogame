@@ -57,6 +57,15 @@ export const negotiationsTable = pgTable(
     pixQrCode: text("pix_qr_code"),
     pixCopyPaste: text("pix_copy_paste"),
     pixExpiresAt: timestamp("pix_expires_at"),
+    // Código de verificação para confirmar entrega no jogo
+    verificationCode: text("verification_code"),
+    verificationCodeExpiresAt: timestamp("verification_code_expires_at"),
+    // Vídeos de prova de entrega
+    sellerVideoUrl: text("seller_video_url"),
+    buyerProofUrl: text("buyer_proof_url"),
+    ocrValidated: text("ocr_validated").default("pending"), // pending | approved | failed
+    ocrValidatedAt: timestamp("ocr_validated_at"),
+    // Campos legados de screenshot
     proofScreenshotUrl: text("proof_screenshot_url"),
     proofSentAt: timestamp("proof_sent_at"),
     acceptedAt: timestamp("accepted_at"),

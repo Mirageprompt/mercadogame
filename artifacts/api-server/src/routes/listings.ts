@@ -6,6 +6,7 @@ import {
   listingsTable,
   listingPhotosTable,
   usersTable,
+  savedListingsTable,
 } from "@workspace/db/schema";
 import { eq, and, gte, lte, ilike, desc, asc, sql } from "drizzle-orm";
 import {
@@ -500,6 +501,95 @@ router.delete("/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
     res.json({ success: true, message: "Anúncio removido." });
   } catch (err) {
     logger.error({ err }, "Erro ao deletar listing");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// GET /listings/saved — anúncios salvos do usuário autenticado
+router.get("/saved", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const saved = await db
+      .select({ listingId: savedListingsTable.listingId })
+      .from(savedListingsTable)
+      .where(eq(savedListingsTable.userId, req.user!.id))
+      .limit(100);
+
+    const ids = saved.map((s) => s.listingId);
+
+    if (ids.length === 0) {
+      res.json({ listings: [] });
+      return;
+    }
+
+    const listings = await db
+      .select()
+      .from(listingsTable)
+      .where(sql`${listingsTable.id} = ANY(${ids})`);
+
+    const photos = await db
+      .select()
+      .from(listingPhotosTable)
+      .where(sql`${listingPhotosTable.listingId} = ANY(${ids})`);
+
+    const photosByListing = photos.reduce(
+      (acc, p) => {
+        if (!acc[p.listingId]) acc[p.listingId] = [];
+        acc[p.listingId]!.push(p);
+        return acc;
+      },
+      {} as Record<string, typeof listingPhotosTable.$inferSelect[]>,
+    );
+
+    res.json({ listings: listings.map((l) => formatListing(l, photosByListing[l.id] ?? [])) });
+  } catch (err) {
+    logger.error({ err }, "Erro ao buscar anúncios salvos");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// POST /listings/:id/save — salvar anúncio
+router.post("/:id/save", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const listingId = stringParam(req, "id");
+    const userId = req.user!.id;
+
+    const [listing] = await db
+      .select({ id: listingsTable.id })
+      .from(listingsTable)
+      .where(and(eq(listingsTable.id, listingId), eq(listingsTable.status, "active")))
+      .limit(1);
+
+    if (!listing) {
+      res.status(404).json({ error: "NotFound", message: "Anúncio não encontrado" });
+      return;
+    }
+
+    // Upsert — ignora se já existe
+    await db
+      .insert(savedListingsTable)
+      .values({ userId, listingId })
+      .onConflictDoNothing();
+
+    res.json({ success: true, saved: true });
+  } catch (err) {
+    logger.error({ err }, "Erro ao salvar anúncio");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// DELETE /listings/:id/save — remover dos salvos
+router.delete("/:id/save", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const listingId = stringParam(req, "id");
+    const userId = req.user!.id;
+
+    await db
+      .delete(savedListingsTable)
+      .where(and(eq(savedListingsTable.userId, userId), eq(savedListingsTable.listingId, listingId)));
+
+    res.json({ success: true, saved: false });
+  } catch (err) {
+    logger.error({ err }, "Erro ao remover anúncio dos salvos");
     res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });

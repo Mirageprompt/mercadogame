@@ -13,6 +13,7 @@ import adminRouter from "./admin.js";
 import gamesRouter from "./games.js";
 import consignmentRouter from "./consignment.js";
 import featuredRouter from "./featured.js";
+import paymentsRouter from "./payments.js";
 import webhooksRouter from "./webhooks.js";
 import { authLimiter, createLimiter } from "../middlewares/rate-limit.js";
 
@@ -38,6 +39,7 @@ router.use("/gamification", gamificationRouter);
 router.use("/subscriptions", subscriptionsRouter);
 router.use("/consignments", consignmentRouter);
 router.use("/featured", featuredRouter);
+router.use("/payments", paymentsRouter);
 
 // Criacao de anuncios — limite adicional para evitar spam
 router.use("/listings", createLimiter, listingsRouter);

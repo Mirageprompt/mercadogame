@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback, useRef, useEffect } from "react";
 import {
   View,
   Text,
@@ -17,6 +17,8 @@ import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { useGetListings, useGetGames } from "@workspace/api-client-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { getApiUrl } from "@/lib/api-url";
 
 type Category = "all" | "car" | "property" | "kk";
 type SortBy = "newest" | "price_asc" | "price_desc" | "featured";
@@ -41,6 +43,49 @@ export default function MarketplaceScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
   const router = useRouter();
+  const { token } = useAuth();
+
+  // Favoritos
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!token) return;
+    fetch(`${getApiUrl()}/api/listings/saved`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        const ids = (data?.listings ?? []).map((l: { id: string }) => l.id);
+        setSavedIds(new Set(ids));
+      })
+      .catch(() => {});
+  }, [token]);
+
+  async function toggleSave(listingId: string, e: { stopPropagation: () => void }) {
+    e.stopPropagation();
+    if (!token) return;
+    const isSaved = savedIds.has(listingId);
+    setSavedIds((prev) => {
+      const next = new Set(prev);
+      if (isSaved) next.delete(listingId);
+      else next.add(listingId);
+      return next;
+    });
+    try {
+      await fetch(`${getApiUrl()}/api/listings/${listingId}/save`, {
+        method: isSaved ? "DELETE" : "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // Reverter em caso de erro
+      setSavedIds((prev) => {
+        const next = new Set(prev);
+        if (isSaved) next.add(listingId);
+        else next.delete(listingId);
+        return next;
+      });
+    }
+  }
 
   // Search & filters
   const [search, setSearch] = useState("");
@@ -353,6 +398,20 @@ export default function MarketplaceScreen() {
                 {item.sellerIsOnline && (
                   <View style={[styles.onlineDot, { backgroundColor: colors.online, borderColor: colors.card }]} />
                 )}
+
+                {/* Save button */}
+                <TouchableOpacity
+                  style={[styles.saveBtn, { backgroundColor: `${colors.background}CC` }]}
+                  onPress={(e) => toggleSave(item.id, e)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Feather
+                    name="heart"
+                    size={14}
+                    color={savedIds.has(item.id) ? "#ef4444" : colors.mutedForeground}
+                    fill={savedIds.has(item.id) ? "#ef4444" : "transparent"}
+                  />
+                </TouchableOpacity>
               </View>
 
               <View style={styles.cardBody}>
@@ -641,6 +700,16 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
     borderWidth: 2,
+  },
+  saveBtn: {
+    position: "absolute",
+    bottom: 8,
+    right: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: "center",
+    alignItems: "center",
   },
   cardBody: { padding: 10, gap: 4 },
   categoryBadge: {

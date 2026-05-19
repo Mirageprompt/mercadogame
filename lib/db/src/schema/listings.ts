@@ -135,6 +135,27 @@ export const consignmentItemsTable = pgTable(
   ],
 );
 
+export const savedListingsTable = pgTable(
+  "saved_listings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => usersTable.id),
+    listingId: uuid("listing_id")
+      .notNull()
+      .references(() => listingsTable.id),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("saved_listings_user_id_idx").on(table.userId),
+    index("saved_listings_listing_id_idx").on(table.listingId),
+  ],
+);
+
+export type SavedListing = typeof savedListingsTable.$inferSelect;
+export type InsertSavedListing = typeof savedListingsTable.$inferInsert;
+
 export type Listing = typeof listingsTable.$inferSelect;
 export type InsertListing = typeof listingsTable.$inferInsert;
 export type ListingPhoto = typeof listingPhotosTable.$inferSelect;

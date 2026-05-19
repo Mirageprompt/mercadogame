@@ -247,140 +247,6 @@ function AmountCard({ negotiation, colors }: { negotiation: Negotiation; colors:
   );
 }
 
-// ─── PIX Payment section ──────────────────────────────────────────────────────
-
-function PixSection({
-  negotiation,
-  colors,
-  onPixConfirmed,
-}: {
-  negotiation: Negotiation;
-  colors: any;
-  onPixConfirmed: () => void;
-}) {
-  const { token } = useAuth();
-
-  async function handleCopy() {
-    if (!negotiation.pixCopyPaste) return;
-    try {
-      await Share.share({ message: negotiation.pixCopyPaste });
-    } catch {
-      // Share dismissed
-    }
-  }
-
-  async function handleConfirmPix() {
-    Alert.alert(
-      "Confirmar pagamento PIX",
-      "Confirme apenas após realizar o pagamento. Esta ação é irreversível.",
-      [
-        { text: "Cancelar", style: "cancel" },
-        {
-          text: "Confirmar",
-          onPress: async () => {
-            try {
-              const res = await fetch(
-                `${getApiUrl()}/api/negotiations/${negotiation.id}/pix-confirm`,
-                {
-                  method: "POST",
-                  headers: { Authorization: `Bearer ${token ?? ""}` },
-                },
-              );
-              if (res.ok) {
-                onPixConfirmed();
-              } else {
-                Alert.alert("Erro", "Não foi possível confirmar o PIX. Tente novamente.");
-              }
-            } catch {
-              Alert.alert("Erro", "Falha na conexão.");
-            }
-          },
-        },
-      ],
-    );
-  }
-
-  return (
-    <View style={[styles.pixCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <View style={styles.pixHeader}>
-        <Feather name="credit-card" size={20} color={colors.primary} />
-        <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Pagamento via PIX</Text>
-      </View>
-
-      {negotiation.pixCopyPaste ? (
-        <>
-          {/* QR Code gerado pelo Mercado Pago */}
-          {negotiation.pixQrCode && (
-            <View style={styles.qrContainer}>
-              <Image
-                source={{ uri: `data:image/png;base64,${negotiation.pixQrCode}` }}
-                style={styles.qrImage}
-                resizeMode="contain"
-              />
-              <Text style={[styles.qrHint, { color: colors.mutedForeground }]}>
-                Escaneie com o app do seu banco
-              </Text>
-            </View>
-          )}
-
-          <View style={[styles.pixDivider, { backgroundColor: colors.border }]}>
-            <Text style={[styles.pixDividerText, { color: colors.mutedForeground, backgroundColor: colors.card }]}>
-              ou use o código copia e cola
-            </Text>
-          </View>
-
-          <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
-            Cole no campo PIX do seu banco:
-          </Text>
-          <View
-            style={[styles.pixCodeBox, { backgroundColor: colors.secondary, borderColor: colors.border }]}
-          >
-            <Text
-              style={[styles.pixCode, { color: colors.foreground }]}
-              numberOfLines={3}
-              selectable
-            >
-              {negotiation.pixCopyPaste}
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={[styles.copyBtn, { backgroundColor: colors.primary }]}
-            onPress={handleCopy}
-          >
-            <Feather name="share-2" size={16} color={colors.primaryForeground} />
-            <Text style={[styles.copyBtnText, { color: colors.primaryForeground }]}>
-              Compartilhar / Copiar código PIX
-            </Text>
-          </TouchableOpacity>
-        </>
-      ) : (
-        <View style={[styles.pixNoCode, { backgroundColor: colors.secondary }]}>
-          <Feather name="info" size={16} color={colors.mutedForeground} />
-          <Text style={[styles.pixHint, { color: colors.mutedForeground, flex: 1 }]}>
-            O código PIX será gerado em breve. Aguarde.
-          </Text>
-        </View>
-      )}
-
-      {negotiation.pixExpiresAt && (
-        <Text style={[styles.pixExpiry, { color: colors.accent }]}>
-          ⏱ Expira em: {new Date(negotiation.pixExpiresAt).toLocaleString("pt-BR")}
-        </Text>
-      )}
-
-      <TouchableOpacity
-        style={[styles.confirmPixBtn, { backgroundColor: colors.primary }]}
-        onPress={handleConfirmPix}
-      >
-        <Feather name="check-circle" size={18} color={colors.primaryForeground} />
-        <Text style={[styles.confirmPixBtnText, { color: colors.primaryForeground }]}>
-          Já paguei – Confirmar PIX
-        </Text>
-      </TouchableOpacity>
-    </View>
-  );
-}
-
 // ─── Proof section ────────────────────────────────────────────────────────────
 
 function ProofSentSection({
@@ -608,6 +474,421 @@ function ProofUploadModal({
   );
 }
 
+// ─── Payment choice section (buyer, status=accepted) ─────────────────────────
+
+function PaymentChoiceSection({
+  colors,
+  loading,
+  onPixChosen,
+}: {
+  colors: any;
+  loading: boolean;
+  onPixChosen: () => void;
+}) {
+  return (
+    <View style={[styles.pixCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.pixHeader}>
+        <Feather name="credit-card" size={20} color={colors.primary} />
+        <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Como deseja pagar?</Text>
+      </View>
+      <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+        Escolha o método de pagamento. O valor ficará retido em escrow até a entrega ser confirmada.
+      </Text>
+
+      {/* PIX option */}
+      <TouchableOpacity
+        style={[styles.paymentOptionBtn, { backgroundColor: colors.primary, opacity: loading ? 0.7 : 1 }]}
+        onPress={onPixChosen}
+        disabled={loading}
+      >
+        {loading ? (
+          <ActivityIndicator size="small" color={colors.primaryForeground} />
+        ) : (
+          <>
+            <Feather name="zap" size={20} color={colors.primaryForeground} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.paymentOptionTitle, { color: colors.primaryForeground }]}>
+                PIX — Pagamento imediato
+              </Text>
+              <Text style={[styles.paymentOptionSub, { color: colors.primaryForeground + "CC" }]}>
+                Aprovação automática em segundos
+              </Text>
+            </View>
+            <Feather name="chevron-right" size={18} color={colors.primaryForeground} />
+          </>
+        )}
+      </TouchableOpacity>
+
+      {/* Card option — coming soon */}
+      <View style={[styles.paymentOptionBtn, {
+        backgroundColor: colors.secondary,
+        borderColor: colors.border,
+        borderWidth: 1,
+        opacity: 0.6,
+      }]}>
+        <Feather name="credit-card" size={20} color={colors.mutedForeground} />
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.paymentOptionTitle, { color: colors.mutedForeground }]}>
+            Cartão de crédito
+          </Text>
+          <Text style={[styles.paymentOptionSub, { color: colors.mutedForeground }]}>
+            Em breve disponível
+          </Text>
+        </View>
+        <View style={[styles.comingSoonBadge, { backgroundColor: colors.accent + "33" }]}>
+          <Text style={[styles.comingSoonText, { color: colors.accent }]}>Em breve</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// ─── Initiated PIX display (no "já paguei" button — webhook handles it) ───────
+
+function InitiatedPixSection({
+  copyPaste,
+  qrCodeBase64,
+  expiresAt,
+  colors,
+}: {
+  copyPaste: string;
+  qrCodeBase64: string | null;
+  expiresAt: string | null;
+  colors: any;
+}) {
+  async function handleCopy() {
+    if (!copyPaste) return;
+    try {
+      await Share.share({ message: copyPaste });
+    } catch {
+      // dismissed
+    }
+  }
+
+  return (
+    <View style={[styles.pixCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.pixHeader}>
+        <Feather name="zap" size={20} color={colors.primary} />
+        <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Pagamento PIX gerado</Text>
+      </View>
+
+      <View style={[styles.pixInfoBox, { backgroundColor: "#10B98115", borderColor: "#10B98140" }]}>
+        <Feather name="info" size={14} color="#10B981" />
+        <Text style={[styles.pixHint, { color: "#10B981", flex: 1 }]}>
+          Pague o PIX pelo app do seu banco. A confirmação é automática.
+        </Text>
+      </View>
+
+      {qrCodeBase64 && (
+        <View style={styles.qrContainer}>
+          <Image
+            source={{ uri: `data:image/png;base64,${qrCodeBase64}` }}
+            style={styles.qrImage}
+            resizeMode="contain"
+          />
+          <Text style={[styles.qrHint, { color: colors.mutedForeground }]}>
+            Escaneie com o app do seu banco
+          </Text>
+        </View>
+      )}
+
+      <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+        Ou use o código copia e cola:
+      </Text>
+      <View style={[styles.pixCodeBox, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+        <Text style={[styles.pixCode, { color: colors.foreground }]} numberOfLines={3} selectable>
+          {copyPaste}
+        </Text>
+      </View>
+      <TouchableOpacity
+        style={[styles.copyBtn, { backgroundColor: colors.primary }]}
+        onPress={handleCopy}
+      >
+        <Feather name="share-2" size={16} color={colors.primaryForeground} />
+        <Text style={[styles.copyBtnText, { color: colors.primaryForeground }]}>
+          Compartilhar / Copiar código PIX
+        </Text>
+      </TouchableOpacity>
+
+      {expiresAt && (
+        <Text style={[styles.pixExpiry, { color: colors.accent }]}>
+          ⏱ Expira em: {new Date(expiresAt).toLocaleString("pt-BR")}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+// ─── Verification code + recording guide (seller, status=pix_confirmed) ───────
+
+const RECORDING_STEPS = [
+  {
+    icon: "play-circle" as const,
+    title: "1. Ative a gravação de tela",
+    desc: 'Deslize o painel de controle e toque em "Gravação de Tela" (ou use o atalho do sistema).',
+  },
+  {
+    icon: "monitor" as const,
+    title: "2. Abra o jogo",
+    desc: "Entre no jogo onde o item será entregue. A gravação deve estar ativa.",
+  },
+  {
+    icon: "type" as const,
+    title: "3. Digite o código no chat do jogo",
+    desc: "No chat do jogo, escreva o código de verificação exibido abaixo para o comprador ver.",
+  },
+  {
+    icon: "package" as const,
+    title: "4. Entregue o item",
+    desc: "Realize a entrega do item para o comprador enquanto a gravação captura tudo.",
+  },
+  {
+    icon: "stop-circle" as const,
+    title: "5. Pare a gravação e envie",
+    desc: "Encerre a gravação, volte aqui e envie o vídeo tocando no botão abaixo.",
+  },
+];
+
+function VerificationCodeSection({
+  verificationCode,
+  ocrStatus,
+  colors,
+  onUploadVideo,
+}: {
+  verificationCode: string | null;
+  ocrStatus: "idle" | "processing" | "approved" | "failed";
+  colors: any;
+  onUploadVideo: () => void;
+}) {
+  async function handleCopyCode() {
+    if (!verificationCode) return;
+    try {
+      await Share.share({ message: `Código de verificação MercadoGame: ${verificationCode}` });
+    } catch {
+      // dismissed
+    }
+  }
+
+  return (
+    <View style={[styles.pixCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      {/* Header */}
+      <View style={styles.pixHeader}>
+        <Feather name="shield" size={20} color="#8B5CF6" />
+        <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+          Código de verificação
+        </Text>
+      </View>
+
+      {/* Code display */}
+      {verificationCode ? (
+        <>
+          <View style={[styles.codeBox, { backgroundColor: "#8B5CF615", borderColor: "#8B5CF660" }]}>
+            <Text style={styles.codeText}>{verificationCode}</Text>
+            <Text style={[styles.codeHint, { color: "#8B5CF6" }]}>
+              Este código prova que você é o vendedor legítimo
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.copyBtn, { backgroundColor: "#8B5CF6" }]}
+            onPress={handleCopyCode}
+          >
+            <Feather name="copy" size={16} color="#fff" />
+            <Text style={[styles.copyBtnText, { color: "#fff" }]}>Copiar código</Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <View style={[styles.pixNoCode, { backgroundColor: colors.secondary }]}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[styles.pixHint, { color: colors.mutedForeground, flex: 1 }]}>
+            Código sendo gerado…
+          </Text>
+        </View>
+      )}
+
+      {/* Divider */}
+      <View style={[styles.amountDivider, { backgroundColor: colors.border }]} />
+
+      {/* Recording guide */}
+      <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+        📹 Guia de gravação
+      </Text>
+      <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+        Grave a tela enquanto entrega o item para liberar o pagamento automaticamente.
+      </Text>
+
+      {RECORDING_STEPS.map((step) => (
+        <View key={step.title} style={styles.guideStep}>
+          <View style={[styles.guideIcon, { backgroundColor: colors.secondary }]}>
+            <Feather name={step.icon} size={16} color={colors.primary} />
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[styles.guideStepTitle, { color: colors.foreground }]}>{step.title}</Text>
+            <Text style={[styles.guideStepDesc, { color: colors.mutedForeground }]}>{step.desc}</Text>
+          </View>
+        </View>
+      ))}
+
+      {/* OCR status feedback */}
+      {ocrStatus === "processing" && (
+        <View style={[styles.ocrStatus, { backgroundColor: "#F59E0B15", borderColor: "#F59E0B40" }]}>
+          <ActivityIndicator size="small" color="#F59E0B" />
+          <Text style={[styles.pixHint, { color: "#F59E0B", flex: 1 }]}>
+            Validando vídeo… Aguarde a confirmação.
+          </Text>
+        </View>
+      )}
+      {ocrStatus === "approved" && (
+        <View style={[styles.ocrStatus, { backgroundColor: "#10B98115", borderColor: "#10B98140" }]}>
+          <Feather name="check-circle" size={16} color="#10B981" />
+          <Text style={[styles.pixHint, { color: "#10B981", flex: 1 }]}>
+            Código validado! Pagamento liberado.
+          </Text>
+        </View>
+      )}
+      {ocrStatus === "failed" && (
+        <View style={[styles.ocrStatus, { backgroundColor: "#EF444415", borderColor: "#EF444440" }]}>
+          <Feather name="alert-circle" size={16} color="#EF4444" />
+          <Text style={[styles.pixHint, { color: "#EF4444", flex: 1 }]}>
+            Código não encontrado. Grave novamente mostrando o código claramente.
+          </Text>
+        </View>
+      )}
+
+      {/* Upload button */}
+      {ocrStatus !== "approved" && (
+        <TouchableOpacity
+          style={[styles.uploadVideoBtn, { backgroundColor: colors.primary }]}
+          onPress={onUploadVideo}
+        >
+          <Feather name="upload" size={18} color={colors.primaryForeground} />
+          <Text style={[styles.copyBtnText, { color: colors.primaryForeground }]}>
+            {ocrStatus === "failed" ? "Enviar novo vídeo" : "Enviar vídeo de entrega"}
+          </Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+}
+
+// ─── Video upload modal ───────────────────────────────────────────────────────
+
+function VideoUploadModal({
+  visible,
+  onClose,
+  onSubmit,
+  colors,
+  loading,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onSubmit: (videoUri: string) => void;
+  colors: any;
+  loading: boolean;
+}) {
+  const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [videoName, setVideoName] = useState<string>("");
+
+  async function pickVideo() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert("Permissão necessária", "Precisamos acessar sua galeria para escolher o vídeo.");
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+      allowsEditing: false,
+      quality: 1,
+    });
+    if (!result.canceled && result.assets[0]) {
+      setVideoUri(result.assets[0].uri);
+      const parts = result.assets[0].uri.split("/");
+      setVideoName(parts[parts.length - 1] ?? "video.mp4");
+    }
+  }
+
+  function handleClose() {
+    if (loading) return;
+    setVideoUri(null);
+    setVideoName("");
+    onClose();
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalSheet, { backgroundColor: colors.card }]}>
+          <View style={styles.modalHandle} />
+          <Text style={[styles.modalTitle, { color: colors.foreground }]}>Enviar vídeo de entrega</Text>
+          <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
+            Selecione o vídeo da galeria onde o código de verificação aparece durante a entrega.
+          </Text>
+
+          {videoUri ? (
+            <View style={[styles.videoSelectedBox, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+              <Feather name="video" size={24} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.guideStepTitle, { color: colors.foreground }]} numberOfLines={1}>
+                  {videoName}
+                </Text>
+                <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+                  Vídeo selecionado ✓
+                </Text>
+              </View>
+              <TouchableOpacity onPress={pickVideo} disabled={loading}>
+                <Text style={[styles.changeBtnText, { color: colors.primary }]}>Trocar</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={[styles.videoPickBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+              onPress={pickVideo}
+            >
+              <Feather name="video" size={28} color={colors.primary} />
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                Escolher vídeo da galeria
+              </Text>
+              <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+                Toque para selecionar
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          <View style={[styles.pixInfoBox, { backgroundColor: "#F59E0B15", borderColor: "#F59E0B40" }]}>
+            <Feather name="info" size={14} color="#F59E0B" />
+            <Text style={[styles.pixHint, { color: "#F59E0B", flex: 1 }]}>
+              O vídeo deve mostrar o código {"\""}<Text style={{ fontFamily: "DMSans_700Bold" }}>MG-XXXX-XXXX{"\""}</Text> digitado no chat do jogo.
+            </Text>
+          </View>
+
+          <View style={styles.modalActions}>
+            <TouchableOpacity
+              style={[styles.modalCancelBtn, { borderColor: colors.border, backgroundColor: colors.secondary }]}
+              onPress={handleClose}
+              disabled={loading}
+            >
+              <Text style={[styles.modalCancelText, { color: colors.foreground }]}>Cancelar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.modalSubmitBtn,
+                { backgroundColor: colors.primary, opacity: (!videoUri || loading) ? 0.5 : 1 },
+              ]}
+              onPress={() => videoUri && onSubmit(videoUri)}
+              disabled={!videoUri || loading}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalSubmitText}>Enviar vídeo</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 // ─── Main hub screen ──────────────────────────────────────────────────────────
 
 export default function NegotiationHubScreen() {
@@ -621,12 +902,25 @@ export default function NegotiationHubScreen() {
   const [proofModalVisible, setProofModalVisible] = useState(false);
   const [proofLoading, setProofLoading] = useState(false);
 
+  // ── Payment initiation (buyer, status=accepted) ──────────────────────────
+  const [pixLoading, setPixLoading] = useState(false);
+  const [localPixData, setLocalPixData] = useState<{
+    copyPaste: string;
+    qrCodeBase64: string | null;
+    expiresAt: string;
+  } | null>(null);
+
+  // ── Video upload (seller, status=pix_confirmed) ──────────────────────────
+  const [videoModalVisible, setVideoModalVisible] = useState(false);
+  const [videoLoading, setVideoLoading] = useState(false);
+  const [ocrStatus, setOcrStatus] = useState<"idle" | "processing" | "approved" | "failed">("idle");
+
   const {
     data: negotiation,
     isLoading,
     refetch,
   } = useGetNegotiationById(id ?? "", {
-    query: { enabled: !!id, refetchInterval: 15000 },
+    query: { enabled: !!id, refetchInterval: 15000 } as any,
   });
 
   const { mutate: acceptNeg, isPending: accepting } = useAcceptNegotiation();
@@ -728,6 +1022,71 @@ export default function NegotiationHubScreen() {
         onError: () => Alert.alert("Erro", "Não foi possível abrir a disputa."),
       },
     );
+  }
+
+  // ── Initiate PIX payment (buyer, status=accepted) ────────────────────────
+  async function handleInitiatePix() {
+    if (!id || !token) return;
+    setPixLoading(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/payments/pix`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ negotiationId: id }),
+      });
+      if (!res.ok) {
+        Alert.alert("Erro", "Não foi possível gerar o PIX. Tente novamente.");
+        return;
+      }
+      const data = await res.json() as {
+        copyPaste: string;
+        qrCodeBase64: string | null;
+        expiresAt: string;
+      };
+      setLocalPixData(data);
+      refetch();
+    } catch {
+      Alert.alert("Erro", "Falha na conexão. Tente novamente.");
+    } finally {
+      setPixLoading(false);
+    }
+  }
+
+  // ── Upload seller video proof (seller, status=pix_confirmed) ─────────────
+  async function handleVideoUpload(videoUri: string) {
+    if (!id || !token) return;
+    setVideoLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("video", {
+        uri: videoUri,
+        name: "proof.mp4",
+        type: "video/mp4",
+      } as any);
+      const res = await fetch(`${getApiUrl()}/api/payments/${id}/seller-video`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      if (!res.ok) {
+        Alert.alert("Erro", "Não foi possível enviar o vídeo. Tente novamente.");
+        return;
+      }
+      setVideoModalVisible(false);
+      setOcrStatus("processing");
+      refetch();
+      Alert.alert(
+        "Vídeo enviado!",
+        "Estamos validando o código de verificação no vídeo. Você será notificado em instantes.",
+      );
+    } catch {
+      Alert.alert("Erro", "Falha ao enviar o vídeo.");
+    } finally {
+      setVideoLoading(false);
+    }
   }
 
   async function handleProofSubmit(photoUri: string) {
@@ -838,36 +1197,34 @@ export default function NegotiationHubScreen() {
 
         {/* ─── Phase-specific sections ─── */}
 
-        {/* PIX Payment: buyer sees this when accepted/pix_pending */}
-        {isBuyer && (status === "accepted" || status === "pix_pending") && (
-          <PixSection
-            negotiation={negotiation}
+        {/* PIX Payment initiation: buyer sees this when status=accepted */}
+        {isBuyer && status === "accepted" && !localPixData && (
+          <PaymentChoiceSection
             colors={colors}
-            onPixConfirmed={refetch}
+            loading={pixLoading}
+            onPixChosen={handleInitiatePix}
           />
         )}
 
-        {/* Proof upload: seller sees this when pix_confirmed */}
+        {/* PIX data: show QR/copy-paste after initiation or if already pix_pending */}
+        {isBuyer && (status === "accepted" || status === "pix_pending") &&
+          (localPixData || negotiation.pixCopyPaste) && (
+          <InitiatedPixSection
+            copyPaste={localPixData?.copyPaste ?? negotiation.pixCopyPaste ?? ""}
+            qrCodeBase64={localPixData?.qrCodeBase64 ?? negotiation.pixQrCode ?? null}
+            expiresAt={localPixData?.expiresAt ?? negotiation.pixExpiresAt?.toString() ?? null}
+            colors={colors}
+          />
+        )}
+
+        {/* Verification code + recording guide: seller sees when pix_confirmed */}
         {isSeller && status === "pix_confirmed" && (
-          <View style={[styles.sellerActionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Feather name="upload" size={20} color={colors.primary} />
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                Enviar prova de entrega
-              </Text>
-              <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
-                Tire uma foto ou capture a tela mostrando que o item foi entregue ao comprador.
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={[styles.sendProofBtn, { backgroundColor: colors.primary }]}
-              onPress={() => setProofModalVisible(true)}
-            >
-              <Text style={[styles.sendProofBtnText, { color: colors.primaryForeground }]}>
-                Enviar
-              </Text>
-            </TouchableOpacity>
-          </View>
+          <VerificationCodeSection
+            verificationCode={(negotiation as any).verificationCode ?? null}
+            ocrStatus={ocrStatus}
+            colors={colors}
+            onUploadVideo={() => setVideoModalVisible(true)}
+          />
         )}
 
         {/* Proof review: buyer sees this when proof_sent */}
@@ -1031,6 +1388,13 @@ export default function NegotiationHubScreen() {
         onSubmit={handleProofSubmit}
         colors={colors}
         loading={proofLoading || sendingProof}
+      />
+      <VideoUploadModal
+        visible={videoModalVisible}
+        onClose={() => setVideoModalVisible(false)}
+        onSubmit={handleVideoUpload}
+        colors={colors}
+        loading={videoLoading}
       />
     </>
   );
@@ -1262,6 +1626,97 @@ const styles = StyleSheet.create({
   },
   reasonText: { fontSize: 14, fontFamily: "DMSans_400Regular", lineHeight: 22 },
   modalActions: { flexDirection: "row", gap: 10, paddingBottom: 8 },
+  // ── Payment choice ──────────────────────────────────────────────────────
+  paymentOptionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 14,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+  },
+  paymentOptionTitle: { fontSize: 14, fontFamily: "DMSans_600SemiBold" },
+  paymentOptionSub: { fontSize: 12, fontFamily: "DMSans_400Regular", marginTop: 2 },
+  comingSoonBadge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
+  comingSoonText: { fontSize: 11, fontFamily: "DMSans_600SemiBold" },
+
+  // ── PIX info box ─────────────────────────────────────────────────────────
+  pixInfoBox: {
+    flexDirection: "row",
+    gap: 10,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "flex-start",
+  },
+
+  // ── Verification code ────────────────────────────────────────────────────
+  codeBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 20,
+    alignItems: "center",
+    gap: 8,
+  },
+  codeText: {
+    fontSize: 28,
+    fontFamily: "Syne_700Bold",
+    color: "#8B5CF6",
+    letterSpacing: 3,
+  },
+  codeHint: { fontSize: 12, fontFamily: "DMSans_400Regular", textAlign: "center" },
+
+  // ── Recording guide steps ────────────────────────────────────────────────
+  guideStep: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
+  guideIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+    flexShrink: 0,
+  },
+  guideStepTitle: { fontSize: 13, fontFamily: "DMSans_600SemiBold" },
+  guideStepDesc: { fontSize: 12, fontFamily: "DMSans_400Regular", lineHeight: 18 },
+
+  // ── OCR status box ───────────────────────────────────────────────────────
+  ocrStatus: {
+    flexDirection: "row",
+    gap: 10,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+  },
+
+  // ── Upload video button ──────────────────────────────────────────────────
+  uploadVideoBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 14,
+    borderRadius: 14,
+    gap: 10,
+  },
+
+  // ── Video modal ──────────────────────────────────────────────────────────
+  videoSelectedBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  videoPickBtn: {
+    alignItems: "center",
+    gap: 8,
+    padding: 24,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: "dashed",
+  },
+
   modalCancelBtn: {
     flex: 1,
     alignItems: "center",

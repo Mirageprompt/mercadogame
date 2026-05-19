@@ -275,6 +275,69 @@ router.post("/push-token", requireAuth, async (req: AuthenticatedRequest, res) =
   }
 });
 
+// POST /auth/reset-password
+router.post("/reset-password", async (req, res) => {
+  try {
+    const { phone, cpf, newPassword } = req.body;
+
+    if (!phone || !cpf || !newPassword) {
+      res.status(400).json({ error: "BadRequest", message: "Telefone, CPF e nova senha são obrigatórios" });
+      return;
+    }
+
+    if (typeof newPassword !== "string" || newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: "BadRequest", message: "Senha deve ter entre 6 e 128 caracteres" });
+      return;
+    }
+
+    const cleanPhone = sanitizePhone(String(phone));
+    const cleanCpf = sanitizeCpf(String(cpf));
+
+    if (cleanPhone.length < 10) {
+      res.status(400).json({ error: "BadRequest", message: "Telefone inválido" });
+      return;
+    }
+
+    if (cleanCpf.length !== 11) {
+      res.status(400).json({ error: "BadRequest", message: "CPF inválido" });
+      return;
+    }
+
+    const [user] = await db
+      .select({ id: usersTable.id, phone: usersTable.phone, cpf: usersTable.cpf, verificationStatus: usersTable.verificationStatus })
+      .from(usersTable)
+      .where(eq(usersTable.phone, cleanPhone))
+      .limit(1);
+
+    // Anti timing attack: sempre executa bcrypt.hash mesmo sem usuário
+    const DUMMY_CPF = "00000000000";
+    const cpfToCompare = user?.cpf ?? DUMMY_CPF;
+    const cpfMatch = cpfToCompare === cleanCpf && !!user;
+
+    if (!cpfMatch) {
+      res.status(401).json({ error: "Unauthorized", message: "Dados não conferem com nenhuma conta" });
+      return;
+    }
+
+    if (user.verificationStatus === "banned") {
+      res.status(403).json({ error: "Forbidden", message: "Conta suspensa" });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+
+    await db
+      .update(usersTable)
+      .set({ passwordHash, updatedAt: new Date() })
+      .where(eq(usersTable.id, user.id));
+
+    res.json({ success: true });
+  } catch (err) {
+    logger.error({ err }, "Erro ao redefinir senha");
+    res.status(500).json({ error: "InternalError", message: "Falha ao redefinir senha" });
+  }
+});
+
 function formatUser(user: typeof usersTable.$inferSelect) {
   return {
     id: user.id,

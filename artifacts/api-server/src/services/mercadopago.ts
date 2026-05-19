@@ -81,6 +81,62 @@ export async function createPixPayment(params: {
   };
 }
 
+// ─── Criar pagamento por Cartão de Crédito ───────────────────────────────────
+
+export interface CardPaymentResult {
+  paymentId: string;
+  status: string;
+  statusDetail: string;
+}
+
+export async function createCardPayment(params: {
+  negotiationId: string;
+  amount: number;
+  description: string;
+  token: string;         // token gerado pelo SDK do MP no frontend
+  installments: number;
+  paymentMethodId: string;
+  buyerCpf: string;
+  buyerName: string;
+  buyerEmail: string;
+}): Promise<CardPaymentResult> {
+  if (!client) throw new Error("Mercado Pago não configurado (MP_ACCESS_TOKEN ausente)");
+
+  const {
+    negotiationId, amount, description, token,
+    installments, paymentMethodId, buyerCpf, buyerName, buyerEmail,
+  } = params;
+
+  const notificationUrl = process.env["MP_NOTIFICATION_URL"];
+  const paymentApi = new Payment(client);
+  const cleanCpf = buyerCpf.replace(/\D/g, "");
+
+  const result = await paymentApi.create({
+    body: {
+      transaction_amount: amount,
+      token,
+      description,
+      installments: Math.min(Math.max(1, installments), 12),
+      payment_method_id: paymentMethodId,
+      payer: {
+        email: buyerEmail,
+        first_name: buyerName.split(" ")[0] ?? buyerName,
+        last_name: buyerName.split(" ").slice(1).join(" ") || "MercadoGame",
+        identification: { type: "CPF", number: cleanCpf },
+      },
+      external_reference: negotiationId,
+      ...(notificationUrl ? { notification_url: notificationUrl } : {}),
+    },
+    requestOptions: { idempotencyKey: `card-neg-${negotiationId}` },
+  });
+
+  return {
+    paymentId: String(result.id),
+    status: String((result as unknown as Record<string, unknown>)["status"] ?? ""),
+    statusDetail: String((result as unknown as Record<string, unknown>)["status_detail"] ?? ""),
+  };
+}
+
 // ─── Criar assinatura Premium (Pre-approval) ─────────────────────────────────
 
 export interface SubscriptionResult {
@@ -115,7 +171,7 @@ export async function createPremiumSubscription(params: {
     },
   });
 
-  const r = result as Record<string, unknown>;
+  const r = result as unknown as Record<string, unknown>;
   return {
     preApprovalId: String(r["id"] ?? ""),
     initPoint: String(r["init_point"] ?? ""),

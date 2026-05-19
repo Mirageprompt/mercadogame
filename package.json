@@ -28,7 +28,9 @@
       "@tailwindcss/oxide",
       "better-sqlite3",
       "canvas",
-      "sharp"
+      "sharp",
+      "ffmpeg-static",
+      "tesseract.js"
     ]
   }
 }
