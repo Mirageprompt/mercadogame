@@ -160,6 +160,8 @@ export async function sendFirebaseMessage(
 
 /**
  * Sets the current user's typing status for a negotiation chat.
+ * Guarda timestamp para permitir auto-limpeza de ghost typing.
+ * Registra onDisconnect para limpar automaticamente se o app fechar.
  */
 export function setTypingStatus(
   negotiationId: string,
@@ -171,7 +173,10 @@ export function setTypingStatus(
 
   const typingRef = ref(db, `chats/${negotiationId}/typing/${userId}`);
   if (isTyping) {
-    set(typingRef, true);
+    // Salva ts para que o listener possa ignorar entradas > 5s antigas (ghost typing)
+    set(typingRef, { typing: true, ts: Date.now() });
+    // Se o app fechar, Firebase remove automaticamente
+    onDisconnect(typingRef).remove();
   } else {
     remove(typingRef);
   }
@@ -179,6 +184,7 @@ export function setTypingStatus(
 
 /**
  * Subscribes to typing status changes from the other participant.
+ * Ignora entradas com timestamp > 5 segundos (ghost typing protection).
  */
 export function subscribeToTypingStatus(
   negotiationId: string,
@@ -190,13 +196,17 @@ export function subscribeToTypingStatus(
 
   const typingRef = ref(db, `chats/${negotiationId}/typing`);
   const unsubscribe = onValue(typingRef, (snapshot: DataSnapshot) => {
-    const data = snapshot.val() as Record<string, boolean> | null;
+    const data = snapshot.val() as Record<string, { typing: boolean; ts: number }> | null;
     if (!data) {
       callback(false);
       return;
     }
+    const now = Date.now();
     const othersTyping = Object.entries(data).some(
-      ([uid, typing]) => uid !== myUserId && typing,
+      ([uid, val]) =>
+        uid !== myUserId &&
+        val?.typing === true &&
+        now - (val?.ts ?? 0) < 5000, // ignora se ts > 5s (ghost)
     );
     callback(othersTyping);
   });

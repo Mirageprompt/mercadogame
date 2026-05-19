@@ -33,14 +33,28 @@ import {
   sendFirebaseMessage,
   setTypingStatus,
   subscribeToTypingStatus,
+  subscribeToUserPresence,
+  setMyPresence,
   clearUnread,
   incrementUnread,
   type FirebaseChatMessage,
 } from "@/services/firebase";
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function formatLastSeen(ts: number): string {
+  const diff = Date.now() - ts;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "agora há pouco";
+  if (mins < 60) return `há ${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `há ${hours}h`;
+  return `há ${Math.floor(hours / 24)}d`;
+}
+
 // ─── Typing indicator ─────────────────────────────────────────────────────────
 
-function TypingIndicator({ colors }: { colors: any }) {
+function TypingIndicator({ colors, name }: { colors: any; name: string }) {
   const [dot, setDot] = useState(0);
 
   useEffect(() => {
@@ -50,14 +64,18 @@ function TypingIndicator({ colors }: { colors: any }) {
 
   return (
     <View style={[styles.typingBubble, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <Text style={[styles.typingName, { color: colors.mutedForeground }]}>
+        {name} está digitando
+      </Text>
       {[0, 1, 2].map((i) => (
         <View
           key={i}
           style={[
             styles.typingDot,
             {
-              backgroundColor: colors.mutedForeground,
+              backgroundColor: colors.primary,
               opacity: dot === i ? 1 : 0.3,
+              transform: [{ scale: dot === i ? 1.2 : 1 }],
             },
           ]}
         />
@@ -153,12 +171,14 @@ export default function ChatScreen() {
   const [isSending, setIsSending] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [someoneTyping, setSomeoneTyping] = useState(false);
+  const [otherOnline, setOtherOnline] = useState(false);
+  const [otherLastSeen, setOtherLastSeen] = useState<number | null>(null);
   const flatListRef = useRef<FlatList>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenIds = useRef<Set<string>>(new Set());
 
   const { data: negotiation } = useGetNegotiationById(negotiationId ?? "", {
-    query: { enabled: !!negotiationId },
+    query: { enabled: !!negotiationId } as any,
   });
   const { mutate: sendChatMessageApi } = useSendChatMessage();
 
@@ -166,11 +186,30 @@ export default function ChatScreen() {
   const otherPerson = isBuyer ? negotiation?.seller : negotiation?.buyer;
   const otherUserId = isBuyer ? negotiation?.sellerId : negotiation?.buyerId;
 
-  // ── Clear unread on open ──────────────────────────────────────────────────
+  // ── Clear unread on open + set my presence + cleanup typing on leave ─────
   useEffect(() => {
     if (!user?.id || !negotiationId) return;
+
     clearUnread(user.id, negotiationId);
+    setMyPresence(user.id, true);
+
+    return () => {
+      // Limpar typing status ao sair da tela (bug fix: ghost typing)
+      setTypingStatus(negotiationId, user.id!, false);
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      setMyPresence(user.id!, false);
+    };
   }, [user?.id, negotiationId]);
+
+  // ── Subscribe to other user's presence ───────────────────────────────────
+  useEffect(() => {
+    if (!otherUserId) return;
+    const unsubscribe = subscribeToUserPresence(otherUserId, (online, lastSeen) => {
+      setOtherOnline(online);
+      setOtherLastSeen(lastSeen);
+    });
+    return unsubscribe;
+  }, [otherUserId]);
 
   // ── Subscribe to Firebase messages ───────────────────────────────────────
   useEffect(() => {
@@ -354,9 +393,16 @@ export default function ChatScreen() {
           <Text style={[styles.headerName, { color: colors.foreground }]}>
             {otherPerson?.name ?? (isBuyer ? "Vendedor" : "Comprador")}
           </Text>
-          <Text style={[styles.headerSub, { color: colors.mutedForeground }]}>
-            Negociação #{(negotiationId ?? "").slice(0, 8).toUpperCase()}
-          </Text>
+          <View style={styles.presenceRow}>
+            <View style={[styles.presenceDot, { backgroundColor: otherOnline ? "#10B981" : colors.border }]} />
+            <Text style={[styles.headerSub, { color: otherOnline ? "#10B981" : colors.mutedForeground }]}>
+              {otherOnline
+                ? "online agora"
+                : otherLastSeen
+                ? `visto ${formatLastSeen(otherLastSeen)}`
+                : `Negociação #${(negotiationId ?? "").slice(0, 8).toUpperCase()}`}
+            </Text>
+          </View>
         </View>
 
         <TouchableOpacity
@@ -391,7 +437,10 @@ export default function ChatScreen() {
               <View style={[styles.avatarSmall, { backgroundColor: colors.secondary }]}>
                 <Feather name="user" size={12} color={colors.mutedForeground} />
               </View>
-              <TypingIndicator colors={colors} />
+              <TypingIndicator
+                colors={colors}
+                name={otherPerson?.name?.split(" ")[0] ?? (isBuyer ? "Vendedor" : "Comprador")}
+              />
             </View>
           ) : null
         }
@@ -505,6 +554,8 @@ const styles = StyleSheet.create({
   headerInfo: { flex: 1 },
   headerName: { fontSize: 15, fontFamily: "DMSans_600SemiBold" },
   headerSub: { fontSize: 11, fontFamily: "DMSans_400Regular" },
+  presenceRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
+  presenceDot: { width: 7, height: 7, borderRadius: 4 },
   negotiationBtn: {
     width: 38,
     height: 38,
@@ -569,12 +620,13 @@ const styles = StyleSheet.create({
   typingBubble: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 5,
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderWidth: 1,
   },
+  typingName: { fontSize: 12, fontFamily: "DMSans_400Regular", marginRight: 2 },
   typingDot: {
     width: 7,
     height: 7,
