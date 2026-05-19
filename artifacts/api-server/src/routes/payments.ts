@@ -1,12 +1,15 @@
 /**
  * Rotas de pagamento
  *
- * POST /payments/pix           — Gerar cobrança PIX para uma negociação
- * POST /payments/card          — Pagar com cartão via token do MP
- * POST /payments/:id/verify-code — Gerar código de verificação de entrega
- * POST /payments/:id/seller-video  — Vendedor envia vídeo de prova
- * POST /payments/:id/buyer-proof   — Comprador envia confirmação
- * POST /payments/:id/release   — Admin força liberação manual (disputa)
+ * POST /payments/pix              — PIX para negociação
+ * POST /payments/card             — Cartão para negociação
+ * POST /payments/premium-pix      — PIX para Premium (30 dias)
+ * POST /payments/premium-card     — Cartão tokenizado para Premium (auto-renovação)
+ * GET  /payments/config           — Chave pública MP
+ * POST /payments/:id/verify-code  — Código de verificação de entrega
+ * POST /payments/:id/seller-video — Vídeo de prova do vendedor
+ * POST /payments/:id/buyer-proof  — Confirmação do comprador
+ * POST /payments/:id/release      — Admin libera pagamento manualmente
  */
 
 import { Router } from "express";
@@ -16,10 +19,16 @@ import {
   negotiationsTable,
   usersTable,
   listingsTable,
+  subscriptionsTable,
 } from "@workspace/db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { requireAuth, requireAdmin, type AuthenticatedRequest } from "../middlewares/auth.js";
-import { createPixPayment, createCardPayment } from "../services/mercadopago.js";
+import {
+  createPixPayment,
+  createCardPayment,
+  createPremiumPixPayment,
+  createPremiumSubscriptionWithCard,
+} from "../services/mercadopago.js";
 import { uploadImage } from "../services/cloudinary.js";
 import { validateVideoCode } from "../services/ocr.js";
 import { sendPushNotification } from "../services/push-notifications.js";
@@ -47,6 +56,114 @@ router.get("/config", (req, res) => {
     return;
   }
   res.json({ mpPublicKey });
+});
+
+// ─── POST /payments/premium-pix — PIX para Premium (30 dias) ─────────────────
+
+router.post("/premium-pix", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const [user] = await db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.id, req.user!.id))
+      .limit(1);
+
+    if (!user) {
+      res.status(404).json({ error: "NotFound", message: "Usuário não encontrado" });
+      return;
+    }
+
+    // Já é Premium?
+    if (user.premiumUntil && user.premiumUntil > new Date()) {
+      res.status(409).json({ error: "Conflict", message: "Você já possui Premium ativo" });
+      return;
+    }
+
+    const result = await createPremiumPixPayment({
+      userId: req.user!.id,
+      userCpf: user.cpf,
+      userName: user.name,
+    });
+
+    logger.info({ userId: req.user!.id, paymentId: result.paymentId }, "PIX Premium gerado");
+
+    res.json({
+      paymentId: result.paymentId,
+      qrCodeBase64: result.qrCodeBase64,
+      copyPaste: result.copyPaste,
+      expiresAt: result.expiresAt.toISOString(),
+    });
+  } catch (err) {
+    logger.error({ err }, "Erro ao gerar PIX Premium");
+    res.status(500).json({ error: "InternalError", message: "Não foi possível gerar o PIX. Tente novamente." });
+  }
+});
+
+// ─── POST /payments/premium-card — Cartão tokenizado para Premium (auto-renovação)
+
+router.post("/premium-card", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const cardToken = String(req.body.token ?? "").trim().slice(0, 200);
+    const paymentMethodId = String(req.body.paymentMethodId ?? "").trim().slice(0, 50);
+
+    if (!cardToken || !paymentMethodId) {
+      res.status(400).json({ error: "BadRequest", message: "token e paymentMethodId são obrigatórios" });
+      return;
+    }
+
+    const [user] = await db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.id, req.user!.id))
+      .limit(1);
+
+    if (!user) {
+      res.status(404).json({ error: "NotFound", message: "Usuário não encontrado" });
+      return;
+    }
+
+    if (user.premiumUntil && user.premiumUntil > new Date()) {
+      res.status(409).json({ error: "Conflict", message: "Você já possui Premium ativo" });
+      return;
+    }
+
+    const cleanCpf = user.cpf.replace(/\D/g, "");
+    const payerEmail = `user.${cleanCpf}@mercadogame.com`;
+
+    const result = await createPremiumSubscriptionWithCard({
+      userId: req.user!.id,
+      userEmail: payerEmail,
+      cardToken,
+    });
+
+    // Upsert no subscriptionsTable
+    const [existing] = await db
+      .select()
+      .from(subscriptionsTable)
+      .where(eq(subscriptionsTable.userId, req.user!.id))
+      .limit(1);
+
+    if (existing) {
+      await db
+        .update(subscriptionsTable)
+        .set({ mpSubscriptionId: result.preApprovalId, status: "pending", updatedAt: new Date() })
+        .where(eq(subscriptionsTable.userId, req.user!.id));
+    } else {
+      await db.insert(subscriptionsTable).values({
+        userId: req.user!.id,
+        mpSubscriptionId: result.preApprovalId,
+        plan: "premium",
+        status: "pending",
+      });
+    }
+
+    logger.info({ userId: req.user!.id, preApprovalId: result.preApprovalId }, "Assinatura Premium com cartão criada");
+
+    res.json({ success: true, subscriptionId: result.preApprovalId });
+  } catch (err) {
+    logger.error({ err }, "Erro ao criar assinatura Premium com cartão");
+    res.status(500).json({ error: "InternalError", message: "Não foi possível criar a assinatura. Tente novamente." });
+  }
 });
 
 // ─── POST /payments/pix ───────────────────────────────────────────────────────

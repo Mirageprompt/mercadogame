@@ -137,11 +137,54 @@ export async function createCardPayment(params: {
   };
 }
 
-// ─── Criar assinatura Premium (Pre-approval) ─────────────────────────────────
+// ─── PIX para Premium (pagamento único de 30 dias) ───────────────────────────
+
+export async function createPremiumPixPayment(params: {
+  userId: string;
+  userCpf: string;
+  userName: string;
+}): Promise<PixPaymentResult> {
+  if (!client) throw new Error("Mercado Pago não configurado");
+
+  const amount = Number(process.env["PREMIUM_PRICE_BRL"] ?? "19.90");
+  const cleanCpf = params.userCpf.replace(/\D/g, "");
+  const payerEmail = `user.${cleanCpf}@mercadogame.com`;
+  const notificationUrl = process.env["MP_NOTIFICATION_URL"];
+  const paymentApi = new Payment(client);
+
+  const result = await paymentApi.create({
+    body: {
+      transaction_amount: amount,
+      description: "MercadoGame Premium — 30 dias",
+      payment_method_id: "pix",
+      payer: {
+        email: payerEmail,
+        first_name: params.userName.split(" ")[0] ?? params.userName,
+        last_name: params.userName.split(" ").slice(1).join(" ") || "MercadoGame",
+        identification: { type: "CPF", number: cleanCpf },
+      },
+      // external_reference com prefixo "premium_pix:" para o webhook detectar
+      external_reference: `premium_pix:${params.userId}`,
+      date_of_expiration: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      ...(notificationUrl ? { notification_url: notificationUrl } : {}),
+    },
+    requestOptions: { idempotencyKey: `prem-pix-${params.userId}-${Date.now()}` },
+  });
+
+  const txData = (result as any).point_of_interaction?.transaction_data;
+  return {
+    paymentId: String(result.id),
+    qrCodeBase64: txData?.qr_code_base64 ?? null,
+    copyPaste: txData?.qr_code ?? "",
+    expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+  };
+}
+
+// ─── Assinatura Premium com cartão tokenizado (auto-renovação) ────────────────
 
 export interface SubscriptionResult {
   preApprovalId: string;
-  initPoint: string;
+  initPoint: string; // vazio quando criada com token (sem redirect)
 }
 
 export async function createPremiumSubscription(params: {
@@ -153,7 +196,7 @@ export async function createPremiumSubscription(params: {
 }): Promise<SubscriptionResult> {
   if (!client) throw new Error("Mercado Pago não configurado");
 
-  const { userId, userEmail, userName, backUrlSuccess, backUrlFailure } = params;
+  const { userId, userEmail, backUrlSuccess } = params;
   const preApprovalApi = new PreApproval(client);
 
   const result = await preApprovalApi.create({
@@ -176,6 +219,36 @@ export async function createPremiumSubscription(params: {
     preApprovalId: String(r["id"] ?? ""),
     initPoint: String(r["init_point"] ?? ""),
   };
+}
+
+// Versão transparente: cria PreApproval com card token sem redirect externo
+export async function createPremiumSubscriptionWithCard(params: {
+  userId: string;
+  userEmail: string;
+  cardToken: string;
+}): Promise<{ preApprovalId: string }> {
+  if (!client) throw new Error("Mercado Pago não configurado");
+
+  const preApprovalApi = new PreApproval(client);
+  const amount = Number(process.env["PREMIUM_PRICE_BRL"] ?? "19.90");
+
+  const result = await preApprovalApi.create({
+    body: {
+      reason: "MercadoGame Premium — Assinatura Mensal",
+      card_token_id: params.cardToken,
+      payer_email: params.userEmail,
+      auto_recurring: {
+        frequency: 1,
+        frequency_type: "months",
+        transaction_amount: amount,
+        currency_id: "BRL",
+      },
+      external_reference: params.userId,
+    } as Record<string, unknown>,
+  });
+
+  const r = result as unknown as Record<string, unknown>;
+  return { preApprovalId: String(r["id"] ?? "") };
 }
 
 export async function cancelPremiumSubscription(mpSubscriptionId: string): Promise<void> {
