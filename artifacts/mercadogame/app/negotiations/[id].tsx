@@ -474,16 +474,384 @@ function ProofUploadModal({
   );
 }
 
+// ─── Helpers de cartão ────────────────────────────────────────────────────────
+
+/** BINs das principais bandeiras BR (6 primeiros dígitos) */
+function detectCardBrand(num: string): { brand: string; mpId: string; cvvLen: number } {
+  const n = num.replace(/\D/g, "");
+  if (/^4/.test(n)) return { brand: "Visa", mpId: "visa", cvvLen: 3 };
+  if (/^5[1-5]/.test(n) || /^2[2-7]/.test(n)) return { brand: "Mastercard", mpId: "master", cvvLen: 3 };
+  if (/^3[47]/.test(n)) return { brand: "Amex", mpId: "amex", cvvLen: 4 };
+  if (/^6011|^65|^622/.test(n)) return { brand: "Discover", mpId: "discover", cvvLen: 3 };
+  if (/^506(7[67]|699|77[3-8])|^509[0-1]/.test(n)) return { brand: "Elo", mpId: "elo", cvvLen: 3 };
+  if (/^636368|^636369|^438935|^504175|^451416|^636120/.test(n)) return { brand: "Elo", mpId: "elo", cvvLen: 3 };
+  if (/^384100|^384140|^384160|^606282|^637095|^637568|^637599|^637609|^637612/.test(n)) return { brand: "Hipercard", mpId: "hipercard", cvvLen: 3 };
+  return { brand: "Cartão", mpId: "visa", cvvLen: 3 };
+}
+
+function formatCardNumber(value: string): string {
+  const digits = value.replace(/\D/g, "").slice(0, 16);
+  return digits.replace(/(.{4})/g, "$1 ").trim();
+}
+
+function formatExpiry(value: string): string {
+  const digits = value.replace(/\D/g, "").slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
+
+/** Tokeniza cartão direto na API do MP usando a public key */
+async function tokenizeCard(params: {
+  mpPublicKey: string;
+  cardNumber: string;
+  expirationMonth: number;
+  expirationYear: number;
+  cvv: string;
+  holderName: string;
+  holderCpf: string;
+}): Promise<string> {
+  const res = await fetch(
+    `https://api.mercadopago.com/v1/card_tokens?public_key=${encodeURIComponent(params.mpPublicKey)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        card_number: params.cardNumber.replace(/\s/g, ""),
+        expiration_month: params.expirationMonth,
+        expiration_year: params.expirationYear,
+        security_code: params.cvv,
+        cardholder: {
+          name: String(params.holderName).toUpperCase().trim(),
+          identification: {
+            type: "CPF",
+            number: params.holderCpf.replace(/\D/g, "").slice(0, 11),
+          },
+        },
+      }),
+    },
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({})) as Record<string, unknown>;
+    throw new Error(String((body as any)?.message ?? "Erro ao tokenizar cartão"));
+  }
+  const data = await res.json() as Record<string, unknown>;
+  if (!data["id"]) throw new Error("Token inválido retornado pelo MP");
+  return String(data["id"]);
+}
+
+// ─── Modal de pagamento com cartão ───────────────────────────────────────────
+
+function CardPaymentModal({
+  visible,
+  negotiationId,
+  amount,
+  onClose,
+  onSuccess,
+  colors,
+  token,
+}: {
+  visible: boolean;
+  negotiationId: string;
+  amount: number;
+  onClose: () => void;
+  onSuccess: () => void;
+  colors: any;
+  token: string;
+}) {
+  const [cardNumber, setCardNumber] = useState("");
+  const [expiry, setExpiry] = useState("");
+  const [cvv, setCvv] = useState("");
+  const [holderName, setHolderName] = useState("");
+  const [holderCpf, setHolderCpf] = useState("");
+  const [installments, setInstallments] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [mpPublicKey, setMpPublicKey] = useState<string | null>(null);
+
+  const cardInfo = detectCardBrand(cardNumber);
+
+  // Buscar public key ao abrir
+  React.useEffect(() => {
+    if (!visible) return;
+    fetch(`${getApiUrl()}/api/payments/config`)
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then((d: any) => setMpPublicKey(d.mpPublicKey))
+      .catch(() => {
+        Alert.alert("Erro", "Não foi possível carregar configuração de pagamento.");
+        onClose();
+      });
+  }, [visible]);
+
+  function handleClose() {
+    if (loading) return;
+    setCardNumber(""); setExpiry(""); setCvv(""); setHolderName(""); setHolderCpf(""); setInstallments(1);
+    onClose();
+  }
+
+  async function handlePay() {
+    if (!mpPublicKey) { Alert.alert("Erro", "Configuração de pagamento indisponível."); return; }
+
+    const digits = cardNumber.replace(/\s/g, "");
+    if (digits.length < 13) { Alert.alert("Cartão inválido", "Número de cartão incompleto."); return; }
+    const expiryParts = expiry.split("/");
+    const expMonth = Number(expiryParts[0]);
+    const expYear = Number(`20${expiryParts[1]}`);
+    if (!expMonth || !expYear || expMonth < 1 || expMonth > 12) { Alert.alert("Validade inválida", "Use o formato MM/AA."); return; }
+    if (cvv.length < 3) { Alert.alert("CVV inválido", "Código de segurança incompleto."); return; }
+    if (holderName.trim().split(" ").length < 2) { Alert.alert("Nome inválido", "Digite nome e sobrenome como no cartão."); return; }
+    if (holderCpf.replace(/\D/g, "").length !== 11) { Alert.alert("CPF inválido", "Digite o CPF completo (11 dígitos)."); return; }
+
+    setLoading(true);
+    try {
+      // 1. Tokenizar o cartão no MP (dados não tocam nosso servidor)
+      const cardToken = await tokenizeCard({
+        mpPublicKey,
+        cardNumber,
+        expirationMonth: expMonth,
+        expirationYear: expYear,
+        cvv,
+        holderName,
+        holderCpf,
+      });
+
+      // 2. Enviar token pro nosso backend
+      const res = await fetch(`${getApiUrl()}/api/payments/card`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          negotiationId,
+          token: cardToken,
+          installments,
+          paymentMethodId: cardInfo.mpId,
+        }),
+      });
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as Record<string, unknown>;
+        const msg = String((body as any)?.message ?? "Pagamento recusado. Verifique os dados ou tente outro cartão.");
+        Alert.alert("Pagamento recusado", msg);
+        return;
+      }
+
+      const data = await res.json() as Record<string, unknown>;
+      const status = String(data["status"] ?? "");
+
+      if (status === "approved") {
+        Alert.alert("✅ Pagamento aprovado!", "Seu pagamento foi confirmado. O vendedor foi notificado.");
+        handleClose();
+        onSuccess();
+      } else if (status === "in_process") {
+        Alert.alert("⏳ Em análise", "Seu pagamento está sendo analisado. Você será notificado em breve.");
+        handleClose();
+        onSuccess();
+      } else {
+        Alert.alert("Pagamento recusado", "Não foi possível processar o pagamento. Tente novamente ou use outro cartão.");
+      }
+    } catch {
+      Alert.alert("Erro", "Falha ao processar pagamento. Verifique sua conexão e tente novamente.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const isReady = cardNumber.replace(/\s/g, "").length >= 13 &&
+    expiry.length === 5 && cvv.length >= 3 &&
+    holderName.trim().split(" ").length >= 2 &&
+    holderCpf.replace(/\D/g, "").length === 11;
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
+      <View style={styles.modalOverlay}>
+        <ScrollView
+          style={{ width: "100%" }}
+          contentContainerStyle={{ justifyContent: "flex-end", minHeight: "100%" }}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={[styles.modalSheet, { backgroundColor: colors.card, paddingBottom: 40 }]}>
+            <View style={styles.modalHandle} />
+
+            {/* Header */}
+            <View style={[styles.pixHeader, { justifyContent: "space-between" }]}>
+              <View style={styles.pixHeader}>
+                <Feather name="credit-card" size={20} color={colors.primary} />
+                <Text style={[styles.modalTitle, { color: colors.foreground }]}>Cartão de crédito</Text>
+              </View>
+              <TouchableOpacity onPress={handleClose} disabled={loading}>
+                <Feather name="x" size={20} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Valor */}
+            <View style={[styles.pixInfoBox, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+              <Feather name="dollar-sign" size={14} color={colors.mutedForeground} />
+              <Text style={[styles.pixHint, { color: colors.foreground, flex: 1 }]}>
+                Total:{" "}
+                <Text style={{ fontFamily: "Syne_700Bold", color: colors.primary }}>
+                  R$ {amount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </Text>
+              </Text>
+              {cardInfo.brand !== "Cartão" && (
+                <Text style={[styles.pixHint, { color: colors.primary, fontFamily: "DMSans_600SemiBold" }]}>
+                  {cardInfo.brand}
+                </Text>
+              )}
+            </View>
+
+            {/* Número do cartão */}
+            <View>
+              <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>Número do cartão</Text>
+              <View style={[styles.cardInput, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+                <Feather name="credit-card" size={16} color={colors.mutedForeground} />
+                <TextInput
+                  style={[styles.cardInputText, { color: colors.foreground }]}
+                  placeholder="0000 0000 0000 0000"
+                  placeholderTextColor={colors.mutedForeground}
+                  value={cardNumber}
+                  onChangeText={v => setCardNumber(formatCardNumber(v))}
+                  keyboardType="number-pad"
+                  maxLength={19}
+                />
+              </View>
+            </View>
+
+            {/* Validade + CVV */}
+            <View style={styles.cardRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>Validade</Text>
+                <View style={[styles.cardInput, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+                  <TextInput
+                    style={[styles.cardInputText, { color: colors.foreground }]}
+                    placeholder="MM/AA"
+                    placeholderTextColor={colors.mutedForeground}
+                    value={expiry}
+                    onChangeText={v => setExpiry(formatExpiry(v))}
+                    keyboardType="number-pad"
+                    maxLength={5}
+                  />
+                </View>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>CVV</Text>
+                <View style={[styles.cardInput, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+                  <TextInput
+                    style={[styles.cardInputText, { color: colors.foreground }]}
+                    placeholder={"•".repeat(cardInfo.cvvLen)}
+                    placeholderTextColor={colors.mutedForeground}
+                    value={cvv}
+                    onChangeText={v => setCvv(v.replace(/\D/g, "").slice(0, cardInfo.cvvLen))}
+                    keyboardType="number-pad"
+                    maxLength={cardInfo.cvvLen}
+                    secureTextEntry
+                  />
+                </View>
+              </View>
+            </View>
+
+            {/* Nome no cartão */}
+            <View>
+              <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>Nome (como no cartão)</Text>
+              <View style={[styles.cardInput, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+                <TextInput
+                  style={[styles.cardInputText, { color: colors.foreground }]}
+                  placeholder="NOME SOBRENOME"
+                  placeholderTextColor={colors.mutedForeground}
+                  value={holderName}
+                  onChangeText={v => setHolderName(v.toUpperCase().slice(0, 60))}
+                  autoCapitalize="characters"
+                  maxLength={60}
+                />
+              </View>
+            </View>
+
+            {/* CPF do titular */}
+            <View>
+              <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>CPF do titular</Text>
+              <View style={[styles.cardInput, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+                <TextInput
+                  style={[styles.cardInputText, { color: colors.foreground }]}
+                  placeholder="000.000.000-00"
+                  placeholderTextColor={colors.mutedForeground}
+                  value={holderCpf}
+                  onChangeText={v => setHolderCpf(v.replace(/\D/g, "").slice(0, 11))}
+                  keyboardType="number-pad"
+                  maxLength={11}
+                />
+              </View>
+            </View>
+
+            {/* Parcelas */}
+            <View>
+              <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>Parcelas</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 4 }}>
+                <View style={styles.installmentsRow}>
+                  {[1, 2, 3, 6, 12].map(n => (
+                    <TouchableOpacity
+                      key={n}
+                      style={[
+                        styles.installmentChip,
+                        {
+                          backgroundColor: installments === n ? colors.primary : colors.secondary,
+                          borderColor: installments === n ? colors.primary : colors.border,
+                        },
+                      ]}
+                      onPress={() => setInstallments(n)}
+                    >
+                      <Text style={[
+                        styles.installmentChipText,
+                        { color: installments === n ? colors.primaryForeground : colors.foreground },
+                      ]}>
+                        {n === 1 ? "1x (sem juros)" : `${n}x de R$ ${(amount / n).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
+            </View>
+
+            {/* Segurança */}
+            <View style={[styles.pixInfoBox, { backgroundColor: "#10B98115", borderColor: "#10B98140" }]}>
+              <Feather name="shield" size={14} color="#10B981" />
+              <Text style={[styles.pixHint, { color: "#10B981", flex: 1 }]}>
+                Seus dados são tokenizados pelo Mercado Pago e não tocam nossos servidores.
+              </Text>
+            </View>
+
+            {/* Botão pagar */}
+            <TouchableOpacity
+              style={[styles.paymentOptionBtn, {
+                backgroundColor: colors.primary,
+                opacity: (!isReady || loading) ? 0.5 : 1,
+                justifyContent: "center",
+              }]}
+              onPress={handlePay}
+              disabled={!isReady || loading}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color={colors.primaryForeground} />
+              ) : (
+                <Text style={[styles.paymentOptionTitle, { color: colors.primaryForeground, textAlign: "center" }]}>
+                  Pagar R$ {amount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
 // ─── Payment choice section (buyer, status=accepted) ─────────────────────────
 
 function PaymentChoiceSection({
   colors,
   loading,
   onPixChosen,
+  onCardChosen,
 }: {
   colors: any;
   loading: boolean;
   onPixChosen: () => void;
+  onCardChosen: () => void;
 }) {
   return (
     <View style={[styles.pixCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -519,26 +887,27 @@ function PaymentChoiceSection({
         )}
       </TouchableOpacity>
 
-      {/* Card option — coming soon */}
-      <View style={[styles.paymentOptionBtn, {
-        backgroundColor: colors.secondary,
-        borderColor: colors.border,
-        borderWidth: 1,
-        opacity: 0.6,
-      }]}>
-        <Feather name="credit-card" size={20} color={colors.mutedForeground} />
+      {/* Card option */}
+      <TouchableOpacity
+        style={[styles.paymentOptionBtn, {
+          backgroundColor: colors.secondary,
+          borderColor: colors.border,
+          borderWidth: 1,
+        }]}
+        onPress={onCardChosen}
+        disabled={loading}
+      >
+        <Feather name="credit-card" size={20} color={colors.foreground} />
         <View style={{ flex: 1 }}>
-          <Text style={[styles.paymentOptionTitle, { color: colors.mutedForeground }]}>
+          <Text style={[styles.paymentOptionTitle, { color: colors.foreground }]}>
             Cartão de crédito
           </Text>
           <Text style={[styles.paymentOptionSub, { color: colors.mutedForeground }]}>
-            Em breve disponível
+            Visa, Mastercard, Elo, Amex
           </Text>
         </View>
-        <View style={[styles.comingSoonBadge, { backgroundColor: colors.accent + "33" }]}>
-          <Text style={[styles.comingSoonText, { color: colors.accent }]}>Em breve</Text>
-        </View>
-      </View>
+        <Feather name="chevron-right" size={18} color={colors.mutedForeground} />
+      </TouchableOpacity>
     </View>
   );
 }
@@ -910,6 +1279,9 @@ export default function NegotiationHubScreen() {
     expiresAt: string;
   } | null>(null);
 
+  // ── Card payment modal ───────────────────────────────────────────────────
+  const [cardModalVisible, setCardModalVisible] = useState(false);
+
   // ── Video upload (seller, status=pix_confirmed) ──────────────────────────
   const [videoModalVisible, setVideoModalVisible] = useState(false);
   const [videoLoading, setVideoLoading] = useState(false);
@@ -1203,6 +1575,7 @@ export default function NegotiationHubScreen() {
             colors={colors}
             loading={pixLoading}
             onPixChosen={handleInitiatePix}
+            onCardChosen={() => setCardModalVisible(true)}
           />
         )}
 
@@ -1396,6 +1769,17 @@ export default function NegotiationHubScreen() {
         colors={colors}
         loading={videoLoading}
       />
+      {negotiation && (
+        <CardPaymentModal
+          visible={cardModalVisible}
+          negotiationId={negotiation.id}
+          amount={Number(negotiation.amount)}
+          onClose={() => setCardModalVisible(false)}
+          onSuccess={() => { setCardModalVisible(false); refetch(); }}
+          colors={colors}
+          token={token ?? ""}
+        />
+      )}
     </>
   );
 }
@@ -1626,6 +2010,29 @@ const styles = StyleSheet.create({
   },
   reasonText: { fontSize: 14, fontFamily: "DMSans_400Regular", lineHeight: 22 },
   modalActions: { flexDirection: "row", gap: 10, paddingBottom: 8 },
+  // ── Card payment ─────────────────────────────────────────────────────────
+  cardLabel: { fontSize: 12, fontFamily: "DMSans_600SemiBold", marginBottom: 4 },
+  cardInput: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 12,
+  },
+  cardInputText: { flex: 1, fontSize: 15, fontFamily: "DMSans_400Regular" },
+  cardRow: { flexDirection: "row", gap: 12 },
+  installmentsRow: { flexDirection: "row", gap: 8, paddingBottom: 4 },
+  installmentChip: {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  installmentChipText: { fontSize: 12, fontFamily: "DMSans_500Medium" },
+
   // ── Payment choice ──────────────────────────────────────────────────────
   paymentOptionBtn: {
     flexDirection: "row",

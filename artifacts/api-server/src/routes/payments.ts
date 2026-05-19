@@ -38,6 +38,17 @@ function generateVerificationCode(): string {
   return `MG-${part1}-${part2}`;
 }
 
+// ─── GET /payments/config — Chave pública MP (segura para expor ao frontend) ──
+
+router.get("/config", (req, res) => {
+  const mpPublicKey = process.env["MP_PUBLIC_KEY"] ?? "";
+  if (!mpPublicKey) {
+    res.status(503).json({ error: "ServiceUnavailable", message: "Configuração MP indisponível" });
+    return;
+  }
+  res.json({ mpPublicKey });
+});
+
 // ─── POST /payments/pix ───────────────────────────────────────────────────────
 
 router.post("/pix", requireAuth, async (req: AuthenticatedRequest, res) => {
