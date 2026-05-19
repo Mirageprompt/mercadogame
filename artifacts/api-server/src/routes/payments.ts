@@ -16,7 +16,6 @@ import {
   negotiationsTable,
   usersTable,
   listingsTable,
-  xpEventsTable,
 } from "@workspace/db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { requireAuth, requireAdmin, type AuthenticatedRequest } from "../middlewares/auth.js";
@@ -25,6 +24,7 @@ import { uploadImage } from "../services/cloudinary.js";
 import { validateVideoCode } from "../services/ocr.js";
 import { sendPushNotification } from "../services/push-notifications.js";
 import { logger } from "../lib/logger.js";
+import { awardXp } from "../lib/xp.js";
 import { randomBytes } from "crypto";
 
 const router = Router();
@@ -552,34 +552,38 @@ async function releasePaymentToSeller(
     })
     .where(eq(negotiationsTable.id, negotiation.id));
 
-  // XP para vendedor e comprador
-  const xpSeller = 50;
-  const xpBuyer = 30;
-
-  await db.insert(xpEventsTable).values([
-    {
-      userId: negotiation.sellerId,
-      eventType: "sale_completed",
-      xpAmount: xpSeller,
-      metadata: JSON.stringify({ negotiationId: negotiation.id }),
-    },
-    {
-      userId: negotiation.buyerId,
-      eventType: "purchase_completed",
-      xpAmount: xpBuyer,
-      metadata: JSON.stringify({ negotiationId: negotiation.id }),
-    },
+  // Buscar contadores atuais para detectar primeira venda/compra
+  const [sellerUser, buyerUser] = await Promise.all([
+    db.select({ sellerCount: usersTable.sellerNegotiationsCount })
+      .from(usersTable).where(eq(usersTable.id, negotiation.sellerId)).limit(1),
+    db.select({ buyerCount: usersTable.buyerNegotiationsCount })
+      .from(usersTable).where(eq(usersTable.id, negotiation.buyerId)).limit(1),
   ]);
 
-  await db
-    .update(usersTable)
-    .set({ xp: sql`${usersTable.xp} + ${xpSeller}`, sellerNegotiationsCount: sql`${usersTable.sellerNegotiationsCount} + 1`, updatedAt: now })
-    .where(eq(usersTable.id, negotiation.sellerId));
+  const isFirstSale = Number(sellerUser[0]?.sellerCount ?? 0) === 0;
+  const isFirstPurchase = Number(buyerUser[0]?.buyerCount ?? 0) === 0;
 
+  // Incrementar contadores
   await db
     .update(usersTable)
-    .set({ xp: sql`${usersTable.xp} + ${xpBuyer}`, buyerNegotiationsCount: sql`${usersTable.buyerNegotiationsCount} + 1`, updatedAt: now })
+    .set({ sellerNegotiationsCount: sql`${usersTable.sellerNegotiationsCount} + 1`, updatedAt: now })
+    .where(eq(usersTable.id, negotiation.sellerId));
+  await db
+    .update(usersTable)
+    .set({ buyerNegotiationsCount: sql`${usersTable.buyerNegotiationsCount} + 1`, updatedAt: now })
     .where(eq(usersTable.id, negotiation.buyerId));
+
+  // XP recorrente: venda e compra completadas
+  await awardXp(negotiation.sellerId, "sale_completed", 50, { negotiationId: negotiation.id });
+  await awardXp(negotiation.buyerId, "purchase_completed", 30, { negotiationId: negotiation.id });
+
+  // XP único: primeira venda (+150) e primeira compra (+50)
+  if (isFirstSale) {
+    await awardXp(negotiation.sellerId, "first_sale", 150, { negotiationId: negotiation.id });
+  }
+  if (isFirstPurchase) {
+    await awardXp(negotiation.buyerId, "first_purchase", 50, { negotiationId: negotiation.id });
+  }
 
   // Notificar ambos
   const [seller, buyer] = await Promise.all([

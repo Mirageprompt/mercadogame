@@ -16,6 +16,7 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
+import { useXpToast } from "@/contexts/XpToastContext";
 import { useCreateListing, useGetGames, useGetGameCities } from "@workspace/api-client-react";
 import * as ImagePicker from "expo-image-picker";
 
@@ -36,6 +37,7 @@ export default function CreateListingScreen() {
   const [photos, setPhotos] = useState<string[]>([]);
   const [pickingPhoto, setPickingPhoto] = useState(false);
   const [upsellModal, setUpsellModal] = useState(false);
+  const { showXpToast } = useXpToast();
 
   const { data: gamesData } = useGetGames();
   const gameIdNum = selectedGameId ? Number(selectedGameId) : 0;
@@ -110,6 +112,7 @@ export default function CreateListingScreen() {
       },
       {
         onSuccess: () => {
+          showXpToast(100, "Anúncio publicado!");
           Alert.alert("Sucesso!", "Seu anúncio foi criado e está em análise.");
           router.back();
         },

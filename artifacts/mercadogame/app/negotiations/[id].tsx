@@ -19,6 +19,7 @@ import { Feather } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/contexts/AuthContext";
+import { useXpToast } from "@/contexts/XpToastContext";
 import { getApiUrl } from "@/lib/api-url";
 import {
   useGetNegotiationById,
@@ -28,6 +29,7 @@ import {
   useSendNegotiationProof,
   useConfirmNegotiation,
   useOpenDispute,
+  useCreateReview,
 } from "@workspace/api-client-react";
 import type { Negotiation } from "@workspace/api-client-react";
 
@@ -1266,6 +1268,7 @@ export default function NegotiationHubScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
   const { user, token } = useAuth();
+  const { showXpToast } = useXpToast();
 
   const [disputeModalVisible, setDisputeModalVisible] = useState(false);
   const [proofModalVisible, setProofModalVisible] = useState(false);
@@ -1287,6 +1290,11 @@ export default function NegotiationHubScreen() {
   const [videoLoading, setVideoLoading] = useState(false);
   const [ocrStatus, setOcrStatus] = useState<"idle" | "processing" | "approved" | "failed">("idle");
 
+  // ── Review form (completed state) ────────────────────────────────────────
+  const [reviewStars, setReviewStars] = useState(0);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
+
   const {
     data: negotiation,
     isLoading,
@@ -1301,6 +1309,7 @@ export default function NegotiationHubScreen() {
   const { mutate: sendProof, isPending: sendingProof } = useSendNegotiationProof();
   const { mutate: confirmNeg, isPending: confirming } = useConfirmNegotiation();
   const { mutate: openDispute, isPending: disputing } = useOpenDispute();
+  const { mutate: submitReview, isPending: submittingReview } = useCreateReview();
 
   const isBuyer = negotiation?.buyerId === user?.id;
   const isSeller = negotiation?.sellerId === user?.id;
@@ -1392,6 +1401,25 @@ export default function NegotiationHubScreen() {
           Alert.alert("Disputa aberta", "Nossa equipe irá analisar em até 48h.");
         },
         onError: () => Alert.alert("Erro", "Não foi possível abrir a disputa."),
+      },
+    );
+  }
+
+  // ── Review submission (completed state) ─────────────────────────────────
+  function handleSubmitReview() {
+    if (reviewStars < 1) {
+      Alert.alert("Atenção", "Selecione pelo menos 1 estrela.");
+      return;
+    }
+    const cleanComment = reviewComment.trim().slice(0, 500);
+    submitReview(
+      { data: { negotiationId: id!, rating: reviewStars, comment: cleanComment || undefined } },
+      {
+        onSuccess: () => {
+          setReviewSubmitted(true);
+          showXpToast(20, "Avaliação enviada!");
+        },
+        onError: () => Alert.alert("Erro", "Não foi possível enviar a avaliação."),
       },
     );
   }
@@ -1656,8 +1684,53 @@ export default function NegotiationHubScreen() {
             <Text style={[styles.completedSub, { color: "#10B981CC" }]}>
               {isSeller
                 ? "O pagamento foi liberado para você. Obrigado!"
-                : "Obrigado pela compra! Não esqueça de avaliar o vendedor."}
+                : "Obrigado pela compra!"}
             </Text>
+
+            {/* ── Inline review form ── */}
+            {!reviewSubmitted ? (
+              <View style={styles.reviewForm}>
+                <Text style={[styles.reviewTitle, { color: "#10B981" }]}>
+                  {isBuyer ? "Avalie o vendedor" : "Avalie o comprador"}
+                </Text>
+                <View style={styles.starsRow}>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <TouchableOpacity key={n} onPress={() => setReviewStars(n)}>
+                      <Feather
+                        name="star"
+                        size={28}
+                        color={n <= reviewStars ? "#F59E0B" : "#10B98140"}
+                      />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TextInput
+                  style={[styles.reviewInput, { color: colors.foreground, borderColor: "#10B98160" }]}
+                  placeholder="Comentário (opcional)"
+                  placeholderTextColor="#10B98180"
+                  value={reviewComment}
+                  onChangeText={setReviewComment}
+                  maxLength={500}
+                  multiline
+                />
+                <TouchableOpacity
+                  style={[styles.reviewBtn, { opacity: submittingReview ? 0.7 : 1 }]}
+                  onPress={handleSubmitReview}
+                  disabled={submittingReview}
+                >
+                  {submittingReview ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Text style={styles.reviewBtnText}>Enviar avaliação</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.reviewDone}>
+                <Feather name="check-circle" size={20} color="#10B981" />
+                <Text style={[styles.reviewDoneText, { color: "#10B981" }]}>Avaliação enviada!</Text>
+              </View>
+            )}
           </View>
         )}
 
@@ -1932,6 +2005,30 @@ const styles = StyleSheet.create({
   },
   completedTitle: { fontSize: 18, fontFamily: "Syne_700Bold" },
   completedSub: { fontSize: 13, fontFamily: "DMSans_400Regular", textAlign: "center", lineHeight: 20 },
+
+  reviewForm: { width: "100%", gap: 10, marginTop: 4 },
+  reviewTitle: { fontSize: 14, fontFamily: "DMSans_600SemiBold", textAlign: "center" },
+  starsRow: { flexDirection: "row", justifyContent: "center", gap: 8 },
+  reviewInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    fontFamily: "DMSans_400Regular",
+    minHeight: 60,
+    textAlignVertical: "top",
+    color: "#10B981",
+  },
+  reviewBtn: {
+    backgroundColor: "#10B981",
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  reviewBtnText: { fontSize: 14, fontFamily: "DMSans_600SemiBold", color: "#fff" },
+  reviewDone: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
+  reviewDoneText: { fontSize: 14, fontFamily: "DMSans_500Medium" },
 
   disputedCard: {
     borderRadius: 16,

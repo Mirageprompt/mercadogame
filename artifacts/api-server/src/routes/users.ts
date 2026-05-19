@@ -13,6 +13,7 @@ import { eq, or, desc, and } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { formatUser } from "./auth.js";
 import { logger } from "../lib/logger.js";
+import { awardXp } from "../lib/xp.js";
 
 const router = Router();
 
@@ -130,6 +131,16 @@ router.put("/me", requireAuth, async (req: AuthenticatedRequest, res) => {
       .returning();
 
     res.json(formatUser(updated!));
+
+    // ── XP: perfil completo (foto + nome ≥ 2 palavras + CPF) ─────────────
+    if (updated) {
+      const hasPhoto = !!updated.profilePhotoUrl;
+      const hasFullName = updated.name.trim().split(" ").length >= 2;
+      const hasCpf = !!updated.cpf;
+      if (hasPhoto && hasFullName && hasCpf) {
+        awardXp(req.user!.id, "profile_complete", 75).catch(() => {});
+      }
+    }
   } catch (err) {
     logger.error({ err }, "Erro ao atualizar perfil");
     res.status(500).json({ error: "InternalError", message: "Falha ao atualizar perfil" });

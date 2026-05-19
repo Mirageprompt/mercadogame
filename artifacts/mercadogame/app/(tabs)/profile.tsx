@@ -35,19 +35,27 @@ export default function ProfileScreen() {
     }
   }
 
-  function getXpLevel(xp: number): { level: number; progress: number; next: number } {
-    const levels = [0, 100, 300, 600, 1000, 1500, 2200, 3000, 4000, 5500, 7500];
-    let level = 0;
-    for (let i = 0; i < levels.length; i++) {
-      if (xp >= (levels[i] ?? 0)) level = i;
+  // Mirrors XP_LEVELS from api-server/src/lib/xp.ts
+  const XP_LEVELS = [
+    { name: "Iniciante", icon: "🌱", minXp: 0,    next: 300  },
+    { name: "Vendedor",  icon: "🛒", minXp: 300,  next: 800  },
+    { name: "Expert",   icon: "⭐", minXp: 800,  next: 2000 },
+    { name: "Lendário", icon: "🏆", minXp: 2000, next: null },
+  ] as const;
+
+  function getXpInfo(xp: number) {
+    let current = XP_LEVELS[0]!;
+    for (const lvl of XP_LEVELS) {
+      if (xp >= lvl.minXp) current = lvl;
     }
-    const current = levels[level] ?? 0;
-    const next = levels[level + 1] ?? current;
-    const progress = next > current ? (xp - current) / (next - current) : 1;
-    return { level: level + 1, progress, next };
+    const progress =
+      current.next != null
+        ? Math.min(1, (xp - current.minXp) / (current.next - current.minXp))
+        : 1;
+    return { name: current.name, icon: current.icon, progress, nextXp: current.next };
   }
 
-  const xpInfo = getXpLevel(user?.xp ?? 0);
+  const xpInfo = getXpInfo(user?.xp ?? 0);
   const isPremium = user?.premiumUntil ? new Date(user.premiumUntil) > new Date() : false;
 
   const menuItems = [
@@ -161,7 +169,7 @@ export default function ProfileScreen() {
         <View style={styles.xpSection}>
           <View style={styles.xpHeader}>
             <Text style={[styles.xpLabel, { color: colors.mutedForeground }]}>
-              Nível {xpInfo.level}
+              {xpInfo.icon} {xpInfo.name}
             </Text>
             <Text style={[styles.xpValue, { color: colors.accent }]}>
               {(user?.xp ?? 0).toLocaleString("pt-BR")} XP
@@ -176,7 +184,9 @@ export default function ProfileScreen() {
             />
           </View>
           <Text style={[styles.xpNext, { color: colors.mutedForeground }]}>
-            Próximo nível: {xpInfo.next.toLocaleString("pt-BR")} XP
+            {xpInfo.nextXp != null
+              ? `Próximo nível: ${xpInfo.nextXp.toLocaleString("pt-BR")} XP`
+              : "Nível máximo atingido! 🏆"}
           </Text>
         </View>
 

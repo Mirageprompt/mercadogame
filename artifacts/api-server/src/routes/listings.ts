@@ -15,6 +15,7 @@ import {
   type AuthenticatedRequest,
 } from "../middlewares/auth.js";
 import { logger } from "../lib/logger.js";
+import { awardXp } from "../lib/xp.js";
 
 const router = Router();
 
@@ -412,6 +413,9 @@ router.post("/", requireVerified, async (req: AuthenticatedRequest, res) => {
     }
 
     res.status(201).json(formatListing(listing!, photos));
+
+    // ── XP: primeiro anúncio (+100 XP, evento único) ──────────────────────
+    awardXp(req.user!.id, "first_listing", 100, { listingId: listing!.id }).catch(() => {});
   } catch (err) {
     logger.error({ err }, "Erro ao criar listing");
     res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });

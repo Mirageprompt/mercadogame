@@ -4,6 +4,7 @@ import { reviewsTable, negotiationsTable, usersTable } from "@workspace/db/schem
 import { eq, and } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { logger } from "../lib/logger.js";
+import { awardXp } from "../lib/xp.js";
 
 const router = Router();
 
@@ -115,6 +116,9 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
       reviewerName: reviewer?.name ?? "Unknown",
       createdAt: review!.createdAt.toISOString(),
     });
+
+    // ── XP: avaliação enviada (+20 XP, recorrente) ────────────────────────
+    awardXp(req.user!.id, "review_sent", 20, { negotiationId, role }).catch(() => {});
   } catch (err) {
     logger.error({ err }, "Erro ao criar avaliação");
     res.status(500).json({ error: "InternalError", message: "Falha ao enviar avaliação" });

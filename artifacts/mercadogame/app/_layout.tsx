@@ -20,6 +20,7 @@ import { setBaseUrl } from "@workspace/api-client-react";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { XpToastProvider } from "@/contexts/XpToastContext";
 
 // Set API base URL — supports local dev (EXPO_PUBLIC_API_URL) and Replit (EXPO_PUBLIC_DOMAIN)
 const apiUrl =
@@ -79,7 +80,9 @@ export default function RootLayout() {
           <GestureHandlerRootView style={{ flex: 1 }}>
             <KeyboardProvider>
               <AuthProvider>
-                <RootLayoutNav />
+                <XpToastProvider>
+                  <RootLayoutNav />
+                </XpToastProvider>
               </AuthProvider>
             </KeyboardProvider>
           </GestureHandlerRootView>
