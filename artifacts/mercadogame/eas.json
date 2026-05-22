@@ -7,20 +7,17 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "buildRootDirectory": "../..",
       "android": {
         "buildType": "apk"
       }
     },
     "preview": {
       "distribution": "internal",
-      "buildRootDirectory": "../..",
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
-      "buildRootDirectory": "../..",
       "android": {
         "buildType": "app-bundle"
       }
