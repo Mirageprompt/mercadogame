@@ -48,6 +48,11 @@ function formatNegotiation(
     confirmedAt: n.confirmedAt?.toISOString() ?? null,
     completedAt: n.completedAt?.toISOString() ?? null,
     cancelledAt: n.cancelledAt?.toISOString() ?? null,
+    // Counter-offer fields
+    counterOfferAmount: n.counterOfferAmount !== null ? Number(n.counterOfferAmount) : null,
+    counterOfferPct: n.counterOfferPct !== null ? Number(n.counterOfferPct) : null,
+    counterOfferAt: n.counterOfferAt?.toISOString() ?? null,
+    counterOfferExpiresAt: n.counterOfferExpiresAt?.toISOString() ?? null,
     listing: extras?.listing ?? null,
     buyer: extras?.buyer ?? null,
     seller: extras?.seller ?? null,
@@ -479,6 +484,184 @@ router.post("/:id/dispute", requireAuth, async (req: AuthenticatedRequest, res) 
     res.json(formatNegotiation(updated!));
   } catch (err) {
     logger.error({ err }, "Erro ao abrir disputa");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// ─── Counter-offer endpoints ─────────────────────────────────────────────────
+
+// POST /negotiations/:id/counter-offer  (vendedor faz contra-proposta com desconto)
+router.post("/:id/counter-offer", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const discountPctRaw = Number(req.body.discountPct);
+    if (!Number.isFinite(discountPctRaw) || discountPctRaw < 1 || discountPctRaw > 30) {
+      res.status(400).json({ error: "BadRequest", message: "discountPct deve ser um número entre 1 e 30." });
+      return;
+    }
+    const discountPct = Math.round(discountPctRaw * 100) / 100; // arredondar para 2 casas
+
+    const [negotiation] = await db
+      .select()
+      .from(negotiationsTable)
+      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.sellerId, req.user!.id)))
+      .limit(1);
+
+    if (!negotiation) {
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
+      return;
+    }
+
+    if (negotiation.status !== "pending_acceptance") {
+      res.status(400).json({ error: "BadRequest", message: "Contra-proposta só pode ser feita no estado pendente." });
+      return;
+    }
+
+    if (negotiation.counterOfferAt !== null) {
+      res.status(400).json({ error: "BadRequest", message: "Contra-proposta já enviada. Aguarde a resposta do comprador." });
+      return;
+    }
+
+    const originalAmount = Number(negotiation.amount);
+    const discountAmount = (originalAmount * discountPct) / 100;
+    const counterOfferAmount = Math.round((originalAmount - discountAmount) * 100) / 100;
+
+    // Validade de 24h para o comprador responder
+    const counterOfferExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    const [updated] = await db
+      .update(negotiationsTable)
+      .set({
+        counterOfferAmount: String(counterOfferAmount),
+        counterOfferPct: String(discountPct),
+        counterOfferAt: new Date(),
+        counterOfferExpiresAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(negotiationsTable.id, negotiation.id))
+      .returning();
+
+    logger.info({ negotiationId: negotiation.id, discountPct }, "Contra-proposta enviada pelo vendedor");
+    res.json(formatNegotiation(updated!));
+  } catch (err) {
+    logger.error({ err }, "Erro ao enviar contra-proposta");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// POST /negotiations/:id/accept-counter  (comprador aceita contra-proposta)
+router.post("/:id/accept-counter", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const [negotiation] = await db
+      .select()
+      .from(negotiationsTable)
+      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.buyerId, req.user!.id)))
+      .limit(1);
+
+    if (!negotiation) {
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
+      return;
+    }
+
+    if (negotiation.status !== "pending_acceptance" || !negotiation.counterOfferAmount) {
+      res.status(400).json({ error: "BadRequest", message: "Nenhuma contra-proposta ativa para aceitar." });
+      return;
+    }
+
+    // Verificar se a oferta ainda é válida
+    if (negotiation.counterOfferExpiresAt && negotiation.counterOfferExpiresAt < new Date()) {
+      res.status(400).json({ error: "BadRequest", message: "Contra-proposta expirada. Solicite uma nova negociação." });
+      return;
+    }
+
+    // Recalcular taxas com o novo valor
+    const [seller] = await db.select().from(usersTable).where(eq(usersTable.id, negotiation.sellerId)).limit(1);
+    const feePct = seller ? getPlatformFeePct(seller) : Number(negotiation.platformFeePct);
+    const newAmount = Number(negotiation.counterOfferAmount);
+    const feeAmount = Math.round((newAmount * feePct) / 100 * 100) / 100;
+    const netAmount = Math.round((newAmount - feeAmount) * 100) / 100;
+
+    // Gerar PIX com o novo valor
+    const [buyer] = await db.select({ name: usersTable.name, cpf: usersTable.cpf })
+      .from(usersTable).where(eq(usersTable.id, negotiation.buyerId)).limit(1);
+    const [listing] = await db.select({ title: listingsTable.title })
+      .from(listingsTable).where(eq(listingsTable.id, negotiation.listingId)).limit(1);
+
+    const pix = await createPixPayment({
+      negotiationId: negotiation.id,
+      amount: newAmount,
+      description: listing?.title ? `MercadoGame: ${listing.title.slice(0, 60)}` : "Compra no MercadoGame",
+      buyerCpf: buyer?.cpf ?? "",
+      buyerName: buyer?.name ?? "",
+    });
+
+    const [updated] = await db
+      .update(negotiationsTable)
+      .set({
+        amount: String(newAmount),
+        platformFeePct: String(feePct),
+        platformFeeAmount: String(feeAmount),
+        netAmount: String(netAmount),
+        status: "pix_pending",
+        acceptedAt: new Date(),
+        pixPaymentId: pix.paymentId,
+        pixCopyPaste: pix.copyPaste,
+        pixQrCode: pix.qrCodeBase64,
+        pixExpiresAt: pix.expiresAt,
+        // Limpar campos de contra-proposta
+        counterOfferAmount: null,
+        counterOfferPct: null,
+        counterOfferAt: null,
+        counterOfferExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(negotiationsTable.id, negotiation.id))
+      .returning();
+
+    logger.info({ negotiationId: negotiation.id, newAmount }, "Comprador aceitou contra-proposta");
+    res.json(formatNegotiation(updated!));
+  } catch (err) {
+    logger.error({ err }, "Erro ao aceitar contra-proposta");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// POST /negotiations/:id/reject-counter  (comprador rejeita contra-proposta → cancela negociação)
+router.post("/:id/reject-counter", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const [negotiation] = await db
+      .select()
+      .from(negotiationsTable)
+      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.buyerId, req.user!.id)))
+      .limit(1);
+
+    if (!negotiation) {
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
+      return;
+    }
+
+    if (negotiation.status !== "pending_acceptance" || !negotiation.counterOfferAmount) {
+      res.status(400).json({ error: "BadRequest", message: "Nenhuma contra-proposta ativa para rejeitar." });
+      return;
+    }
+
+    const [updated] = await db
+      .update(negotiationsTable)
+      .set({
+        status: "cancelled",
+        cancelledAt: new Date(),
+        counterOfferAmount: null,
+        counterOfferPct: null,
+        counterOfferAt: null,
+        counterOfferExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(negotiationsTable.id, negotiation.id))
+      .returning();
+
+    logger.info({ negotiationId: negotiation.id }, "Comprador rejeitou contra-proposta");
+    res.json(formatNegotiation(updated!));
+  } catch (err) {
+    logger.error({ err }, "Erro ao rejeitar contra-proposta");
     res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });

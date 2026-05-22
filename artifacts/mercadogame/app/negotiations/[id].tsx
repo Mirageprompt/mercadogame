@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -12,7 +12,9 @@ import {
   ActivityIndicator,
   Share,
   Image,
+  Animated,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -387,7 +389,7 @@ function ProofUploadModal({
 
   async function pickPhoto() {
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: "images",
       allowsEditing: true,
       quality: 0.8,
     });
@@ -1162,11 +1164,11 @@ function VideoUploadModal({
   async function pickVideo() {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("Permissão necessária", "Precisamos acessar sua galeria para escolher o vídeo.");
+      Alert.alert("Permissão necessária", "Permita o acesso à galeria nas configurações do dispositivo.");
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+      mediaTypes: "videos",
       allowsEditing: false,
       quality: 1,
     });
@@ -1260,6 +1262,294 @@ function VideoUploadModal({
   );
 }
 
+// ─── Counter-Offer Modal (vendedor escolhe o desconto) ────────────────────────
+
+const PRESET_PCTS = [5, 10, 15, 20];
+
+function CounterOfferModal({
+  visible,
+  onClose,
+  onSubmit,
+  originalAmount,
+  colors,
+  loading,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onSubmit: (pct: number) => void;
+  originalAmount: number;
+  colors: any;
+  loading: boolean;
+}) {
+  const [selectedPct, setSelectedPct] = useState<number | null>(null);
+  const [customPct, setCustomPct] = useState("");
+
+  const effectivePct = selectedPct ?? (customPct !== "" ? Number(customPct) : 0);
+  const discountValue = (originalAmount * effectivePct) / 100;
+  const finalAmount = originalAmount - discountValue;
+  const isValid = effectivePct >= 1 && effectivePct <= 30;
+
+  function handleClose() {
+    if (loading) return;
+    setSelectedPct(null);
+    setCustomPct("");
+    onClose();
+  }
+
+  function handlePreset(pct: number) {
+    setSelectedPct(pct);
+    setCustomPct("");
+  }
+
+  function handleCustomChange(v: string) {
+    const clean = v.replace(/\D/g, "").slice(0, 2);
+    setCustomPct(clean);
+    setSelectedPct(null);
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalSheet, { backgroundColor: colors.card, paddingBottom: 36 }]}>
+          <View style={styles.modalHandle} />
+
+          {/* Header gamificado */}
+          <LinearGradient
+            colors={["#5B21B6", "#7C3AED"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={coStyles.counterHeader}
+          >
+            <Text style={coStyles.counterHeaderEmoji}>⚡</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={coStyles.counterHeaderTitle}>Fazer contra-proposta</Text>
+              <Text style={coStyles.counterHeaderSub}>Ofereça um desconto e feche negócio!</Text>
+            </View>
+          </LinearGradient>
+
+          {/* Preço original */}
+          <View style={coStyles.priceRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[coStyles.priceLabel, { color: colors.mutedForeground }]}>Preço original</Text>
+              <Text style={[coStyles.priceOrig, { color: colors.mutedForeground }]}>
+                R$ {originalAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+              </Text>
+            </View>
+            {isValid && (
+              <View style={coStyles.savingsTag}>
+                <Text style={coStyles.savingsText}>
+                  -{effectivePct}% = R$ {discountValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} off
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {/* Preço final grande */}
+          <View style={[coStyles.finalCard, { backgroundColor: isValid ? "#7C3AED15" : colors.secondary, borderColor: isValid ? "#7C3AED50" : colors.border }]}>
+            <Text style={[coStyles.finalLabel, { color: colors.mutedForeground }]}>Novo preço para o comprador</Text>
+            <Text style={[coStyles.finalPrice, { color: isValid ? "#7C3AED" : colors.mutedForeground }]}>
+              {isValid
+                ? `R$ ${finalAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                : "— Selecione um desconto —"}
+            </Text>
+          </View>
+
+          {/* Chips de desconto preset */}
+          <Text style={[coStyles.sectionLabel, { color: colors.foreground }]}>
+            🎮 Descontos rápidos
+          </Text>
+          <View style={coStyles.chipsRow}>
+            {PRESET_PCTS.map((pct) => {
+              const isSelected = selectedPct === pct;
+              return (
+                <TouchableOpacity
+                  key={pct}
+                  style={[
+                    coStyles.chip,
+                    {
+                      backgroundColor: isSelected ? "#7C3AED" : colors.secondary,
+                      borderColor: isSelected ? "#7C3AED" : colors.border,
+                    },
+                  ]}
+                  onPress={() => handlePreset(pct)}
+                >
+                  <Text style={[coStyles.chipPct, { color: isSelected ? "#fff" : colors.foreground }]}>
+                    -{pct}%
+                  </Text>
+                  <Text style={[coStyles.chipAmount, { color: isSelected ? "#ffffffCC" : colors.mutedForeground }]}>
+                    R$ {((originalAmount * (100 - pct)) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 0 })}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Desconto customizado */}
+          <Text style={[coStyles.sectionLabel, { color: colors.foreground }]}>
+            ✍️ Ou informe o % (máx. 30%)
+          </Text>
+          <View style={[coStyles.customInput, { backgroundColor: colors.secondary, borderColor: selectedPct === null && customPct ? "#7C3AED" : colors.border }]}>
+            <TextInput
+              style={[coStyles.customInputText, { color: colors.foreground }]}
+              placeholder="Ex: 25"
+              placeholderTextColor={colors.mutedForeground}
+              value={customPct}
+              onChangeText={handleCustomChange}
+              keyboardType="number-pad"
+              maxLength={2}
+            />
+            <Text style={[coStyles.customSuffix, { color: colors.mutedForeground }]}>%</Text>
+          </View>
+          {customPct !== "" && Number(customPct) > 30 && (
+            <Text style={[coStyles.errorMsg, { color: "#EF4444" }]}>
+              Máximo permitido: 30%
+            </Text>
+          )}
+
+          {/* Botões */}
+          <View style={styles.modalActions}>
+            <TouchableOpacity
+              style={[styles.modalCancelBtn, { borderColor: colors.border, backgroundColor: colors.secondary }]}
+              onPress={handleClose}
+              disabled={loading}
+            >
+              <Text style={[styles.modalCancelText, { color: colors.foreground }]}>Cancelar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.modalSubmitBtn,
+                {
+                  backgroundColor: "#7C3AED",
+                  opacity: (!isValid || loading) ? 0.5 : 1,
+                  flex: 1.5,
+                },
+              ]}
+              onPress={() => isValid && onSubmit(effectivePct)}
+              disabled={!isValid || loading}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalSubmitText}>⚡ Enviar proposta</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ─── Buyer Counter-Offer Section (comprador vê a proposta) ───────────────────
+
+function BuyerCounterOfferSection({
+  originalAmount,
+  counterAmount,
+  counterPct,
+  expiresAt,
+  onAccept,
+  onReject,
+  accepting,
+  rejecting,
+  colors,
+}: {
+  originalAmount: number;
+  counterAmount: number;
+  counterPct: number;
+  expiresAt: string | null;
+  onAccept: () => void;
+  onReject: () => void;
+  accepting: boolean;
+  rejecting: boolean;
+  colors: any;
+}) {
+  const savings = originalAmount - counterAmount;
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.03, duration: 800, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 800, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, []);
+
+  return (
+    <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
+      <LinearGradient
+        colors={["#1e0048", "#3B0764", "#4C1D95"]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={coStyles.buyerCard}
+      >
+        {/* Decorative circles */}
+        <View style={[coStyles.deco, coStyles.decoTL]} />
+        <View style={[coStyles.deco, coStyles.decoBR]} />
+
+        <View style={coStyles.buyerTop}>
+          <View style={coStyles.buyerTag}>
+            <Text style={coStyles.buyerTagEmoji}>🎁</Text>
+            <Text style={coStyles.buyerTagText}>OFERTA ESPECIAL DO VENDEDOR</Text>
+          </View>
+        </View>
+
+        <Text style={coStyles.buyerOrigPrice}>
+          De{" "}
+          <Text style={coStyles.buyerOrigStrike}>
+            R$ {originalAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+          </Text>
+        </Text>
+
+        <Text style={coStyles.buyerNewPrice}>
+          R$ {counterAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+        </Text>
+
+        <View style={coStyles.savingsRow}>
+          <View style={coStyles.savingsBadge}>
+            <Text style={coStyles.savingsBadgeText}>
+              💰 Você economiza {counterPct}% — R$ {savings.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+            </Text>
+          </View>
+        </View>
+
+        {expiresAt && (
+          <Text style={coStyles.expiryText}>
+            ⏱ Válida até: {new Date(expiresAt).toLocaleString("pt-BR")}
+          </Text>
+        )}
+
+        <View style={coStyles.buyerActions}>
+          <TouchableOpacity
+            style={[coStyles.rejectBtn, { opacity: rejecting ? 0.6 : 1 }]}
+            onPress={onReject}
+            disabled={rejecting || accepting}
+          >
+            {rejecting ? (
+              <ActivityIndicator size="small" color="#EF4444" />
+            ) : (
+              <Text style={coStyles.rejectBtnText}>❌ Recusar</Text>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[coStyles.acceptBtn, { opacity: accepting ? 0.6 : 1 }]}
+            onPress={onAccept}
+            disabled={accepting || rejecting}
+          >
+            {accepting ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Text style={coStyles.acceptBtnText}>✅ Aceitar oferta</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </LinearGradient>
+    </Animated.View>
+  );
+}
+
 // ─── Main hub screen ──────────────────────────────────────────────────────────
 
 export default function NegotiationHubScreen() {
@@ -1273,6 +1563,12 @@ export default function NegotiationHubScreen() {
   const [disputeModalVisible, setDisputeModalVisible] = useState(false);
   const [proofModalVisible, setProofModalVisible] = useState(false);
   const [proofLoading, setProofLoading] = useState(false);
+
+  // ── Counter-offer ────────────────────────────────────────────────────────
+  const [counterOfferModalVisible, setCounterOfferModalVisible] = useState(false);
+  const [counterOfferLoading, setCounterOfferLoading] = useState(false);
+  const [counterAcceptLoading, setCounterAcceptLoading] = useState(false);
+  const [counterRejectLoading, setCounterRejectLoading] = useState(false);
 
   // ── Payment initiation (buyer, status=accepted) ──────────────────────────
   const [pixLoading, setPixLoading] = useState(false);
@@ -1510,6 +1806,97 @@ export default function NegotiationHubScreen() {
     }
   }
 
+  // ── Counter-offer handlers ───────────────────────────────────────────────
+
+  async function handleSendCounterOffer(discountPct: number) {
+    if (!id || !token) return;
+    setCounterOfferLoading(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/negotiations/${id}/counter-offer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ discountPct }),
+      });
+      if (!res.ok) {
+        Alert.alert("Erro", "Não foi possível enviar a contra-proposta.");
+        return;
+      }
+      setCounterOfferModalVisible(false);
+      refetch();
+      Alert.alert("⚡ Proposta enviada!", "O comprador foi notificado e tem 24h para responder.");
+    } catch {
+      Alert.alert("Erro", "Falha na conexão. Tente novamente.");
+    } finally {
+      setCounterOfferLoading(false);
+    }
+  }
+
+  async function handleAcceptCounterOffer() {
+    if (!id || !token) return;
+    Alert.alert(
+      "Aceitar proposta?",
+      `Você vai comprar com ${(negotiation as any)?.counterOfferPct ?? 0}% de desconto. O pagamento PIX será gerado.`,
+      [
+        { text: "Não", style: "cancel" },
+        {
+          text: "Aceitar",
+          onPress: async () => {
+            setCounterAcceptLoading(true);
+            try {
+              const res = await fetch(`${getApiUrl()}/api/negotiations/${id}/accept-counter`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+              });
+              if (!res.ok) {
+                Alert.alert("Erro", "Não foi possível aceitar a proposta.");
+                return;
+              }
+              refetch();
+              Alert.alert("✅ Proposta aceita!", "O PIX foi gerado. Realize o pagamento para concluir.");
+            } catch {
+              Alert.alert("Erro", "Falha na conexão. Tente novamente.");
+            } finally {
+              setCounterAcceptLoading(false);
+            }
+          },
+        },
+      ],
+    );
+  }
+
+  async function handleRejectCounterOffer() {
+    if (!id || !token) return;
+    Alert.alert(
+      "Recusar proposta?",
+      "A negociação será cancelada.",
+      [
+        { text: "Não", style: "cancel" },
+        {
+          text: "Recusar",
+          style: "destructive",
+          onPress: async () => {
+            setCounterRejectLoading(true);
+            try {
+              const res = await fetch(`${getApiUrl()}/api/negotiations/${id}/reject-counter`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+              });
+              if (!res.ok) {
+                Alert.alert("Erro", "Não foi possível recusar a proposta.");
+                return;
+              }
+              refetch();
+            } catch {
+              Alert.alert("Erro", "Falha na conexão. Tente novamente.");
+            } finally {
+              setCounterRejectLoading(false);
+            }
+          },
+        },
+      ],
+    );
+  }
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   const paddingTop = insets.top + (Platform.OS === "web" ? 67 : 0);
@@ -1638,14 +2025,14 @@ export default function NegotiationHubScreen() {
           />
         )}
 
-        {/* Seller accept/reject: seller sees when pending_acceptance */}
-        {isSeller && status === "pending_acceptance" && (
+        {/* Seller: pending_acceptance SEM contra-proposta → Accept / Reject / Counter */}
+        {isSeller && status === "pending_acceptance" && !(negotiation as any).counterOfferAt && (
           <View style={[styles.sellerJudgeCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
               Responder à negociação
             </Text>
             <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
-              Você tem até 5 minutos para aceitar ou rejeitar esta proposta.
+              Aceite, rejeite ou faça uma contra-proposta com desconto.
             </Text>
             <View style={styles.judgeActions}>
               <TouchableOpacity
@@ -1653,25 +2040,63 @@ export default function NegotiationHubScreen() {
                 onPress={handleReject}
                 disabled={rejecting}
               >
-                {rejecting ? (
-                  <ActivityIndicator size="small" color="#EF4444" />
-                ) : (
+                {rejecting ? <ActivityIndicator size="small" color="#EF4444" /> : (
                   <Text style={[styles.judgeBtnText, { color: "#EF4444" }]}>Rejeitar</Text>
                 )}
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.judgeBtn, { backgroundColor: colors.primary, flex: 1.4 }]}
+                style={[styles.judgeBtn, { backgroundColor: "#7C3AED20", borderColor: "#7C3AED", borderWidth: 1 }]}
+                onPress={() => setCounterOfferModalVisible(true)}
+              >
+                <Text style={[styles.judgeBtnText, { color: "#7C3AED" }]}>⚡ Proposta</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.judgeBtn, { backgroundColor: colors.primary, flex: 1.3 }]}
                 onPress={handleAccept}
                 disabled={accepting}
               >
-                {accepting ? (
-                  <ActivityIndicator size="small" color={colors.primaryForeground} />
-                ) : (
+                {accepting ? <ActivityIndicator size="small" color={colors.primaryForeground} /> : (
                   <Text style={[styles.judgeBtnText, { color: colors.primaryForeground }]}>Aceitar</Text>
                 )}
               </TouchableOpacity>
             </View>
           </View>
+        )}
+
+        {/* Seller: pending_acceptance COM contra-proposta → aguardando comprador */}
+        {isSeller && status === "pending_acceptance" && !!(negotiation as any).counterOfferAt && (
+          <View style={[styles.sellerJudgeCard, { backgroundColor: "#7C3AED15", borderColor: "#7C3AED50" }]}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={{ fontSize: 20 }}>⚡</Text>
+              <Text style={[styles.sectionTitle, { color: "#7C3AED" }]}>Contra-proposta enviada!</Text>
+            </View>
+            <Text style={[styles.pixHint, { color: "#7C3AED99" }]}>
+              Você ofereceu {(negotiation as any).counterOfferPct}% de desconto (R${" "}
+              {Number((negotiation as any).counterOfferAmount).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}).
+              Aguardando resposta do comprador.
+            </Text>
+            {(negotiation as any).counterOfferExpiresAt && (
+              <Text style={[styles.pixExpiry, { color: "#7C3AED" }]}>
+                ⏱ Válida até:{" "}
+                {new Date((negotiation as any).counterOfferExpiresAt).toLocaleString("pt-BR")}
+              </Text>
+            )}
+          </View>
+        )}
+
+        {/* Buyer: ver contra-proposta do vendedor */}
+        {isBuyer && status === "pending_acceptance" && !!(negotiation as any).counterOfferAmount && (
+          <BuyerCounterOfferSection
+            originalAmount={Number(negotiation.amount)}
+            counterAmount={Number((negotiation as any).counterOfferAmount)}
+            counterPct={Number((negotiation as any).counterOfferPct)}
+            expiresAt={(negotiation as any).counterOfferExpiresAt ?? null}
+            onAccept={handleAcceptCounterOffer}
+            onReject={handleRejectCounterOffer}
+            accepting={counterAcceptLoading}
+            rejecting={counterRejectLoading}
+            colors={colors}
+          />
         )}
 
         {/* Completed state */}
@@ -1762,19 +2187,7 @@ export default function NegotiationHubScreen() {
           </TouchableOpacity>
         )}
 
-        {/* Chat button — always visible for active negotiations */}
-        {!["cancelled", "dispute_resolved"].includes(status) && (
-          <TouchableOpacity
-            style={[styles.chatBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-            onPress={() => router.push(`/chat/${id}` as any)}
-          >
-            <Feather name="message-circle" size={18} color={colors.primary} />
-            <Text style={[styles.chatBtnText, { color: colors.primary }]}>
-              Abrir Chat da Negociação
-            </Text>
-            <Feather name="chevron-right" size={16} color={colors.primary} />
-          </TouchableOpacity>
-        )}
+        {/* Chat removido — negociação acontece nesta tela */}
 
         {/* Participants */}
         <View style={[styles.participantsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -1851,6 +2264,16 @@ export default function NegotiationHubScreen() {
           onSuccess={() => { setCardModalVisible(false); refetch(); }}
           colors={colors}
           token={token ?? ""}
+        />
+      )}
+      {negotiation && (
+        <CounterOfferModal
+          visible={counterOfferModalVisible}
+          onClose={() => setCounterOfferModalVisible(false)}
+          onSubmit={handleSendCounterOffer}
+          originalAmount={Number(negotiation.amount)}
+          colors={colors}
+          loading={counterOfferLoading}
         />
       )}
     </>
@@ -2257,4 +2680,151 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   photoOptionText: { fontSize: 13, fontFamily: "DMSans_600SemiBold" },
+});
+
+// ─── Counter-offer styles ─────────────────────────────────────────────────────
+
+const coStyles = StyleSheet.create({
+  // Modal do vendedor
+  counterHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 16,
+  },
+  counterHeaderEmoji: { fontSize: 24 },
+  counterHeaderTitle: { fontSize: 16, fontFamily: "Syne_700Bold", color: "#fff" },
+  counterHeaderSub: { fontSize: 12, fontFamily: "DMSans_400Regular", color: "rgba(255,255,255,0.75)" },
+
+  priceRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  priceLabel: { fontSize: 12, fontFamily: "DMSans_400Regular" },
+  priceOrig: { fontSize: 15, fontFamily: "DMSans_500Medium", textDecorationLine: "line-through" },
+  savingsTag: {
+    backgroundColor: "#10B98120",
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  savingsText: { fontSize: 11, fontFamily: "DMSans_700Bold", color: "#10B981" },
+
+  finalCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  finalLabel: { fontSize: 11, fontFamily: "DMSans_400Regular", marginBottom: 4 },
+  finalPrice: { fontSize: 26, fontFamily: "Syne_800ExtraBold" },
+
+  sectionLabel: { fontSize: 13, fontFamily: "DMSans_600SemiBold", marginBottom: 8 },
+
+  chipsRow: { flexDirection: "row", gap: 8, marginBottom: 16, flexWrap: "wrap" },
+  chip: {
+    flex: 1,
+    minWidth: 70,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 10,
+    alignItems: "center",
+    gap: 4,
+  },
+  chipPct: { fontSize: 16, fontFamily: "Syne_700Bold" },
+  chipAmount: { fontSize: 10, fontFamily: "DMSans_400Regular" },
+
+  customInput: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1.5,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 4,
+  },
+  customInputText: { flex: 1, fontSize: 18, fontFamily: "Syne_700Bold" },
+  customSuffix: { fontSize: 18, fontFamily: "DMSans_500Medium" },
+  errorMsg: { fontSize: 12, fontFamily: "DMSans_400Regular", marginBottom: 8 },
+
+  // Seção do comprador
+  buyerCard: {
+    borderRadius: 20,
+    padding: 20,
+    gap: 10,
+    overflow: "hidden",
+    marginBottom: 4,
+    elevation: 8,
+    shadowColor: "#7C3AED",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+  },
+  deco: {
+    position: "absolute",
+    width: 200,
+    height: 200,
+    borderRadius: 100,
+    backgroundColor: "rgba(255,255,255,0.04)",
+  },
+  decoTL: { top: -80, left: -60 },
+  decoBR: { bottom: -80, right: -40 },
+
+  buyerTop: {},
+  buyerTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+  },
+  buyerTagEmoji: { fontSize: 14 },
+  buyerTagText: {
+    fontSize: 10,
+    fontFamily: "DMSans_700Bold",
+    color: "#fff",
+    letterSpacing: 0.8,
+  },
+
+  buyerOrigPrice: { fontSize: 13, fontFamily: "DMSans_400Regular", color: "rgba(255,255,255,0.6)" },
+  buyerOrigStrike: { textDecorationLine: "line-through" },
+
+  buyerNewPrice: { fontSize: 36, fontFamily: "Syne_800ExtraBold", color: "#fff" },
+
+  savingsRow: {},
+  savingsBadge: {
+    backgroundColor: "#10B98125",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    alignSelf: "flex-start",
+    borderWidth: 1,
+    borderColor: "#10B98150",
+  },
+  savingsBadgeText: { fontSize: 13, fontFamily: "DMSans_700Bold", color: "#4ADE80" },
+
+  expiryText: { fontSize: 11, fontFamily: "DMSans_400Regular", color: "rgba(255,255,255,0.5)" },
+
+  buyerActions: { flexDirection: "row", gap: 10, marginTop: 4 },
+  rejectBtn: {
+    flex: 1,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: "center",
+    backgroundColor: "#EF444420",
+    borderWidth: 1,
+    borderColor: "#EF4444",
+  },
+  rejectBtnText: { fontSize: 14, fontFamily: "DMSans_700Bold", color: "#EF4444" },
+  acceptBtn: {
+    flex: 1.6,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: "center",
+    backgroundColor: "#10B981",
+  },
+  acceptBtnText: { fontSize: 14, fontFamily: "DMSans_700Bold", color: "#fff" },
 });

@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/contexts/AuthContext";
-import { subscribeToUnreadCount } from "@/services/firebase";
+// Firebase chat removido — negociação acontece na tela de negociação
 
 function NativeTabLayout() {
   return (
@@ -24,8 +24,8 @@ function NativeTabLayout() {
         <Label>Garagem</Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="chat">
-        <Icon sf={{ default: "message", selected: "message.fill" }} />
-        <Label>Chat</Label>
+        <Icon sf={{ default: "arrow.left.arrow.right.circle", selected: "arrow.left.arrow.right.circle.fill" }} />
+        <Label>Negociação</Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="ranking">
         <Icon sf={{ default: "trophy", selected: "trophy.fill" }} />
@@ -47,13 +47,6 @@ function ClassicTabLayout() {
   const isDark = colorScheme === "dark";
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
-  const [totalUnread, setTotalUnread] = useState(0);
-
-  useEffect(() => {
-    if (!user?.id) return;
-    const unsub = subscribeToUnreadCount(user.id, setTotalUnread);
-    return unsub;
-  }, [user?.id]);
 
   return (
     <Tabs
@@ -115,14 +108,12 @@ function ClassicTabLayout() {
       <Tabs.Screen
         name="chat"
         options={{
-          title: "Chat",
-          tabBarBadge: totalUnread > 0 ? (totalUnread > 99 ? "99+" : totalUnread) : undefined,
-          tabBarBadgeStyle: { backgroundColor: colors.primary, fontSize: 10 },
+          title: "Negociação",
           tabBarIcon: ({ color }) =>
             isIOS ? (
-              <SymbolView name="message" tintColor={color} size={24} />
+              <SymbolView name="arrow.left.arrow.right.circle" tintColor={color} size={24} />
             ) : (
-              <Feather name="message-circle" size={22} color={color} />
+              <Feather name="repeat" size={22} color={color} />
             ),
         }}
       />

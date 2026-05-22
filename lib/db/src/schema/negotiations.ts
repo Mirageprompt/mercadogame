@@ -65,6 +65,11 @@ export const negotiationsTable = pgTable(
     buyerProofUrl: text("buyer_proof_url"),
     ocrValidated: text("ocr_validated").default("pending"), // pending | approved | failed
     ocrValidatedAt: timestamp("ocr_validated_at"),
+    // Contra-proposta do vendedor (discount offer)
+    counterOfferAmount: numeric("counter_offer_amount", { precision: 10, scale: 2 }),
+    counterOfferPct: numeric("counter_offer_pct", { precision: 5, scale: 2 }),
+    counterOfferAt: timestamp("counter_offer_at"),
+    counterOfferExpiresAt: timestamp("counter_offer_expires_at"),
     // Campos legados de screenshot
     proofScreenshotUrl: text("proof_screenshot_url"),
     proofSentAt: timestamp("proof_sent_at"),
