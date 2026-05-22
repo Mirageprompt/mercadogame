@@ -6,11 +6,11 @@ import {
   FlatList,
   TouchableOpacity,
   Platform,
+  SectionList,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { LinearGradient } from "expo-linear-gradient";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/contexts/AuthContext";
 import { useGetMyNegotiations } from "@workspace/api-client-react";
@@ -54,6 +54,12 @@ const STATUS_ICONS: Record<string, string> = {
   dispute_resolved: "check",
 };
 
+const CATEGORY_LABELS: Record<string, string> = {
+  car: "Carro",
+  property: "Imóvel",
+  kk: "KK",
+};
+
 function getLastActivity(item: any): string {
   const ts =
     item.completedAt ??
@@ -86,21 +92,25 @@ export default function NegociacaoListScreen() {
   const paddingBottom = insets.bottom + (Platform.OS === "web" ? 84 : 80);
   const paddingTop = insets.top + (Platform.OS === "web" ? 67 : 0);
 
-  // Separar: ativas primeiro, depois concluídas/canceladas
-  const active = negotiations.filter(
-    (n) => !["completed", "cancelled", "dispute_resolved"].includes(n.status),
-  );
-  const finished = negotiations.filter((n) =>
-    ["completed", "cancelled", "dispute_resolved"].includes(n.status),
-  );
+  // Separar em comprando / vendendo
+  const comprando = negotiations.filter((n) => (n as any).buyerId === user?.id);
+  const vendendo  = negotiations.filter((n) => (n as any).sellerId === user?.id);
+
+  const sections = [
+    ...(comprando.length > 0 ? [{ title: "Comprando", icon: "shopping-bag", data: comprando }] : []),
+    ...(vendendo.length  > 0 ? [{ title: "Vendendo",  icon: "tag",          data: vendendo  }] : []),
+  ];
 
   function renderItem({ item }: { item: any }) {
     const isBuyer = item.buyerId === user?.id;
-    const otherRole = isBuyer ? "Vendedor" : "Comprador";
     const statusColor = STATUS_COLORS[item.status] ?? colors.primary;
     const statusLabel = STATUS_LABELS[item.status] ?? item.status;
-    const statusIcon = STATUS_ICONS[item.status] ?? "circle";
+    const statusIcon  = STATUS_ICONS[item.status]  ?? "circle";
     const hasCounterOffer = !!item.counterOfferAmount;
+
+    // Dados do outro participante e do listing
+    const otherPerson = isBuyer ? item.seller : item.buyer;
+    const listing     = item.listing as { title?: string; listingCode?: string; category?: string } | null;
 
     return (
       <TouchableOpacity
@@ -122,26 +132,54 @@ export default function NegociacaoListScreen() {
 
         {/* Info central */}
         <View style={styles.info}>
-          <View style={styles.topRow}>
-            <Text style={[styles.roleName, { color: colors.foreground }]}>
-              {otherRole}
-            </Text>
+          {/* Linha 1: nome da pessoa + tempo */}
+          <View style={styles.row}>
+            <View style={styles.personRow}>
+              <Feather
+                name={isBuyer ? "package" : "shopping-cart"}
+                size={12}
+                color={colors.mutedForeground}
+              />
+              <Text style={[styles.personName, { color: colors.foreground }]}>
+                {otherPerson?.name ?? (isBuyer ? "Vendedor" : "Comprador")}
+              </Text>
+            </View>
             <Text style={[styles.timeAgo, { color: colors.mutedForeground }]}>
               {getLastActivity(item)}
             </Text>
           </View>
 
-          {/* Título do anúncio se disponível */}
-          {item.listing?.title && (
-            <Text
-              style={[styles.listingTitle, { color: colors.mutedForeground }]}
-              numberOfLines={1}
-            >
-              {item.listing.title}
+          {/* Linha 2: título do anúncio */}
+          {listing?.title ? (
+            <Text style={[styles.listingTitle, { color: colors.foreground }]} numberOfLines={1}>
+              {listing.title}
+            </Text>
+          ) : (
+            <Text style={[styles.listingTitle, { color: colors.mutedForeground }]}>
+              Item não identificado
             </Text>
           )}
 
-          <View style={styles.bottomRow}>
+          {/* Linha 3: ID do produto + categoria */}
+          <View style={styles.row}>
+            {listing?.listingCode && (
+              <View style={[styles.codePill, { backgroundColor: colors.secondary }]}>
+                <Text style={[styles.codeText, { color: colors.mutedForeground }]}>
+                  {listing.listingCode}
+                </Text>
+              </View>
+            )}
+            {listing?.category && (
+              <View style={[styles.catPill, { backgroundColor: colors.secondary }]}>
+                <Text style={[styles.catText, { color: colors.mutedForeground }]}>
+                  {CATEGORY_LABELS[listing.category] ?? listing.category}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {/* Linha 4: status + valor */}
+          <View style={[styles.row, { marginTop: 2 }]}>
             <View style={[styles.statusPill, { backgroundColor: statusColor + "20" }]}>
               <Text style={[styles.statusText, { color: statusColor }]}>
                 {statusLabel}
@@ -155,7 +193,7 @@ export default function NegociacaoListScreen() {
           {/* Badge de contra-proposta */}
           {hasCounterOffer && (
             <View style={styles.counterBadge}>
-              <Text style={styles.counterBadgeText}>⚡ Contra-proposta pendente</Text>
+              <Text style={styles.counterBadgeText}>Contra-proposta pendente</Text>
             </View>
           )}
         </View>
@@ -181,7 +219,9 @@ export default function NegociacaoListScreen() {
         <View>
           <Text style={[styles.title, { color: colors.foreground }]}>Negociações</Text>
           <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-            {negotiations.length > 0 ? `${negotiations.length} negociações` : "Suas negociações"}
+            {negotiations.length > 0
+              ? `${comprando.length} comprando · ${vendendo.length} vendendo`
+              : "Suas negociações"}
           </Text>
         </View>
         <TouchableOpacity
@@ -214,23 +254,29 @@ export default function NegociacaoListScreen() {
           </TouchableOpacity>
         </View>
       ) : (
-        <FlatList
-          data={[...active, ...finished]}
+        <SectionList
+          sections={sections}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={{ paddingBottom, padding: 16, gap: 10 }}
+          contentContainerStyle={{ paddingBottom, paddingHorizontal: 16, paddingTop: 12 }}
           onRefresh={refetch}
           refreshing={isLoading}
-          ItemSeparatorComponent={() => null}
-          ListHeaderComponent={
-            active.length > 0 && finished.length > 0 ? (
-              <View style={styles.sectionHeader}>
-                <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-                  ATIVAS
+          stickySectionHeadersEnabled={false}
+          renderSectionHeader={({ section }) => (
+            <View style={[styles.sectionHeader, { borderBottomColor: colors.border }]}>
+              <Feather name={section.icon as any} size={14} color={colors.primary} />
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                {section.title}
+              </Text>
+              <View style={[styles.sectionCount, { backgroundColor: colors.primary + "20" }]}>
+                <Text style={[styles.sectionCountText, { color: colors.primary }]}>
+                  {section.data.length}
                 </Text>
               </View>
-            ) : null
-          }
+            </View>
+          )}
           renderItem={renderItem}
+          SectionSeparatorComponent={() => <View style={{ height: 8 }} />}
+          ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
         />
       )}
     </View>
@@ -287,43 +333,69 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   exploreBtnText: { fontSize: 15, fontFamily: "DMSans_600SemiBold" },
-  sectionHeader: { marginBottom: 6 },
-  sectionLabel: {
-    fontSize: 11,
-    fontFamily: "DMSans_700Bold",
-    letterSpacing: 1.2,
-  },
-  card: {
+
+  // Section header
+  sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 6,
+    paddingBottom: 10,
+    paddingTop: 4,
+  },
+  sectionTitle: { fontSize: 14, fontFamily: "Syne_700Bold", flex: 1 },
+  sectionCount: {
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  sectionCountText: { fontSize: 12, fontFamily: "DMSans_700Bold" },
+
+  // Card
+  card: {
+    flexDirection: "row",
+    alignItems: "flex-start",
     borderRadius: 14,
     borderWidth: 1,
     padding: 12,
-    gap: 12,
-    marginBottom: 10,
+    gap: 10,
   },
   iconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     justifyContent: "center",
     alignItems: "center",
+    marginTop: 2,
   },
-  info: { flex: 1, gap: 4 },
-  topRow: {
+  info: { flex: 1, gap: 5 },
+  row: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 6,
   },
-  roleName: { fontSize: 15, fontFamily: "DMSans_600SemiBold" },
+  personRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  personName: { fontSize: 14, fontFamily: "DMSans_600SemiBold" },
   timeAgo: { fontSize: 11, fontFamily: "DMSans_400Regular" },
-  listingTitle: { fontSize: 12, fontFamily: "DMSans_400Regular" },
-  bottomRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
+  listingTitle: { fontSize: 13, fontFamily: "DMSans_500Medium" },
+
+  // Pills
+  codePill: {
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
+  codeText: { fontSize: 10, fontFamily: "DMSans_700Bold", letterSpacing: 0.5 },
+  catPill: {
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  catText: { fontSize: 10, fontFamily: "DMSans_400Regular" },
   statusPill: {
     paddingHorizontal: 8,
     paddingVertical: 3,

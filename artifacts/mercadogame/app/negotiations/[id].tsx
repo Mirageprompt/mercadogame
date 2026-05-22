@@ -117,14 +117,16 @@ const STATUS_CONFIG: Record<
 
 const FLOW_STEPS = [
   { key: "pending_acceptance", label: "Pedido enviado" },
-  { key: "pix_pending", label: "Aguardando pagamento" },
-  { key: "pix_confirmed", label: "Pagamento confirmado" },
-  { key: "proof_sent", label: "Prova enviada" },
-  { key: "completed", label: "Concluído" },
+  { key: "negotiating",        label: "Em negociação" },
+  { key: "pix_pending",        label: "Aguardando pagamento" },
+  { key: "pix_confirmed",      label: "Pagamento confirmado" },
+  { key: "proof_sent",         label: "Prova enviada" },
+  { key: "completed",          label: "Concluído" },
 ];
 
 const FLOW_ORDER = [
   "pending_acceptance",
+  "negotiating",
   "accepted",
   "pix_pending",
   "pix_confirmed",
@@ -133,7 +135,11 @@ const FLOW_ORDER = [
   "completed",
 ];
 
-function getFlowIndex(status: string): number {
+function getFlowIndex(status: string, hasCounterOffer?: boolean): number {
+  // Se há contra-proposta ativa, o step "Em negociação" está ativo
+  if (status === "pending_acceptance" && hasCounterOffer) {
+    return FLOW_ORDER.indexOf("negotiating");
+  }
   const idx = FLOW_ORDER.indexOf(status);
   return idx >= 0 ? idx : -1;
 }
@@ -158,8 +164,8 @@ function StatusBanner({ negotiation, colors }: { negotiation: Negotiation; color
   );
 }
 
-function Timeline({ status, colors }: { status: string; colors: any }) {
-  const currentIdx = getFlowIndex(status);
+function Timeline({ status, hasCounterOffer, colors }: { status: string; hasCounterOffer?: boolean; colors: any }) {
+  const currentIdx = getFlowIndex(status, hasCounterOffer);
   const isTerminal = ["cancelled", "disputed", "dispute_resolved"].includes(status);
 
   if (isTerminal) return null;
@@ -167,7 +173,7 @@ function Timeline({ status, colors }: { status: string; colors: any }) {
   return (
     <View style={[styles.timelineCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
       {FLOW_STEPS.map((step, i) => {
-        const stepIdx = getFlowIndex(step.key);
+        const stepIdx = getFlowIndex(step.key, false);
         const done = stepIdx <= currentIdx;
         const active = stepIdx === currentIdx;
 
@@ -1977,7 +1983,11 @@ export default function NegotiationHubScreen() {
         )}
 
         {/* ─ Timeline ─ */}
-        <Timeline status={status} colors={colors} />
+        <Timeline
+          status={status}
+          hasCounterOffer={!!(negotiation as any).counterOfferAt}
+          colors={colors}
+        />
 
         {/* ─ Amount card ─ */}
         <AmountCard negotiation={negotiation} colors={colors} />
@@ -2048,7 +2058,7 @@ export default function NegotiationHubScreen() {
                 style={[styles.judgeBtn, { backgroundColor: "#7C3AED20", borderColor: "#7C3AED", borderWidth: 1 }]}
                 onPress={() => setCounterOfferModalVisible(true)}
               >
-                <Text style={[styles.judgeBtnText, { color: "#7C3AED" }]}>⚡ Proposta</Text>
+                <Text style={[styles.judgeBtnText, { color: "#7C3AED" }]}>Proposta</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.judgeBtn, { backgroundColor: colors.primary, flex: 1.3 }]}

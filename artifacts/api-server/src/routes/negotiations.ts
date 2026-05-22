@@ -8,7 +8,7 @@ import {
   reviewsTable,
   disputesTable,
 } from "@workspace/db/schema";
-import { eq, and, or, desc, sql } from "drizzle-orm";
+import { eq, and, or, desc, sql, inArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { createPixPayment } from "../services/mercadopago.js";
 import { logger } from "../lib/logger.js";
@@ -126,6 +126,40 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res) => {
   }
 });
 
+// Helper: busca listing + buyer + seller em batch para uma lista de negociações
+async function enrichNegotiations(negotiations: (typeof negotiationsTable.$inferSelect)[]) {
+  if (negotiations.length === 0) return negotiations.map((n) => formatNegotiation(n));
+
+  const listingIds = [...new Set(negotiations.map((n) => n.listingId))];
+  const buyerIds   = [...new Set(negotiations.map((n) => n.buyerId))];
+  const sellerIds  = [...new Set(negotiations.map((n) => n.sellerId))];
+  const userIds    = [...new Set([...buyerIds, ...sellerIds])];
+
+  const [listings, users] = await Promise.all([
+    db.select({
+      id: listingsTable.id,
+      title: listingsTable.title,
+      listingCode: listingsTable.listingCode,
+      category: listingsTable.category,
+    }).from(listingsTable).where(inArray(listingsTable.id, listingIds)),
+    db.select({
+      id: usersTable.id,
+      name: usersTable.name,
+    }).from(usersTable).where(inArray(usersTable.id, userIds)),
+  ]);
+
+  const listingMap = Object.fromEntries(listings.map((l) => [l.id, l]));
+  const userMap    = Object.fromEntries(users.map((u) => [u.id, u]));
+
+  return negotiations.map((n) =>
+    formatNegotiation(n, {
+      listing: listingMap[n.listingId] ?? undefined,
+      buyer:   userMap[n.buyerId]      ?? undefined,
+      seller:  userMap[n.sellerId]     ?? undefined,
+    }),
+  );
+}
+
 // GET /negotiations/mine
 router.get("/mine", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
@@ -155,8 +189,10 @@ router.get("/mine", requireAuth, async (req: AuthenticatedRequest, res) => {
       .limit(limit)
       .offset(offset);
 
+    const enriched = await enrichNegotiations(negotiations);
+
     res.json({
-      negotiations: negotiations.map((n) => formatNegotiation(n)),
+      negotiations: enriched,
       total,
       page,
       totalPages: Math.ceil(total / limit),
@@ -186,7 +222,19 @@ router.get("/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
       return;
     }
 
-    res.json(formatNegotiation(negotiation));
+    const [listing] = await db
+      .select({ id: listingsTable.id, title: listingsTable.title, listingCode: listingsTable.listingCode, category: listingsTable.category })
+      .from(listingsTable).where(eq(listingsTable.id, negotiation.listingId)).limit(1);
+
+    const [buyer] = await db
+      .select({ id: usersTable.id, name: usersTable.name })
+      .from(usersTable).where(eq(usersTable.id, negotiation.buyerId)).limit(1);
+
+    const [seller] = await db
+      .select({ id: usersTable.id, name: usersTable.name })
+      .from(usersTable).where(eq(usersTable.id, negotiation.sellerId)).limit(1);
+
+    res.json(formatNegotiation(negotiation, { listing, buyer, seller }));
   } catch (err) {
     logger.error({ err }, "Erro ao buscar negociação");
     res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
