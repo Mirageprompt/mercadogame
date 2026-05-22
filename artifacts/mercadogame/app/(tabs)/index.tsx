@@ -11,12 +11,14 @@ import {
   Image,
   Modal,
   ScrollView,
+  Dimensions,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
-import { useGetListings, useGetGames } from "@workspace/api-client-react";
+import { useGetListings, useGetGames, useGetGameCities } from "@workspace/api-client-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiUrl } from "@/lib/api-url";
 
@@ -38,6 +40,144 @@ const SORT_OPTIONS: { key: SortBy; label: string }[] = [
 ];
 
 const PAGE_SIZE = 20;
+const SCREEN_WIDTH = Dimensions.get("window").width;
+
+// ─── Banner promocional ───────────────────────────────────────────────────────
+function PromoBanner({ onPress }: { onPress: () => void }) {
+  return (
+    <TouchableOpacity activeOpacity={0.92} onPress={onPress} style={bannerStyles.wrapper}>
+      <LinearGradient
+        colors={["#5B21B6", "#7C3AED", "#6D28D9"]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={bannerStyles.gradient}
+      >
+        {/* Círculos decorativos de fundo */}
+        <View style={[bannerStyles.circle, bannerStyles.circleTopLeft]} />
+        <View style={[bannerStyles.circle, bannerStyles.circleBottomRight]} />
+
+        {/* Lado esquerdo — texto principal */}
+        <View style={bannerStyles.left}>
+          <View style={bannerStyles.tagRow}>
+            <Text style={bannerStyles.tagEmoji}>⚡</Text>
+            <Text style={bannerStyles.tagText}>SÓ NO APP</Text>
+          </View>
+          <Text style={bannerStyles.bigTitle}>DESA{"\n"}PEGA</Text>
+          <Text style={bannerStyles.subtitle}>Faça sua grana extra</Text>
+        </View>
+
+        {/* Lado direito — cards das etapas */}
+        <View style={bannerStyles.right}>
+          <View style={bannerStyles.stepCard}>
+            <Text style={bannerStyles.stepEmoji}>🎮</Text>
+            <Text style={bannerStyles.stepText}>Crie 3{"\n"}anúncios</Text>
+          </View>
+          <View style={bannerStyles.arrow}>
+            <Text style={bannerStyles.arrowText}>▼</Text>
+          </View>
+          <View style={[bannerStyles.stepCard, bannerStyles.stepCardAccent]}>
+            <Text style={bannerStyles.stepEmoji}>⭐</Text>
+            <Text style={[bannerStyles.stepText, { color: "#7C3AED" }]}>
+              Ganhe 3{"\n"}destaques
+            </Text>
+          </View>
+        </View>
+      </LinearGradient>
+    </TouchableOpacity>
+  );
+}
+
+const bannerStyles = StyleSheet.create({
+  wrapper: {
+    marginHorizontal: 16,
+    marginBottom: 16,
+    marginTop: 4,
+    borderRadius: 20,
+    overflow: "hidden",
+    elevation: 6,
+    shadowColor: "#7C3AED",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+  },
+  gradient: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingVertical: 22,
+    minHeight: 130,
+    gap: 12,
+    overflow: "hidden",
+  },
+  // Círculos decorativos
+  circle: {
+    position: "absolute",
+    width: 160,
+    height: 160,
+    borderRadius: 80,
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  circleTopLeft: { top: -60, left: -40 },
+  circleBottomRight: { bottom: -70, right: -30 },
+  // Esquerda
+  left: { flex: 1, gap: 6 },
+  tagRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(255,255,255,0.15)",
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 20,
+    gap: 4,
+  },
+  tagEmoji: { fontSize: 11 },
+  tagText: {
+    fontSize: 10,
+    fontFamily: "DMSans_700Bold",
+    color: "#fff",
+    letterSpacing: 1,
+  },
+  bigTitle: {
+    fontSize: 34,
+    fontFamily: "Syne_800ExtraBold",
+    color: "#fff",
+    lineHeight: 36,
+    letterSpacing: -0.5,
+  },
+  subtitle: {
+    fontSize: 12,
+    fontFamily: "DMSans_400Regular",
+    color: "rgba(255,255,255,0.75)",
+  },
+  // Direita
+  right: { alignItems: "center", gap: 4 },
+  stepCard: {
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    alignItems: "center",
+    minWidth: 110,
+    gap: 2,
+  },
+  stepCardAccent: {
+    backgroundColor: "#fff",
+  },
+  stepEmoji: { fontSize: 16 },
+  stepText: {
+    fontSize: 12,
+    fontFamily: "DMSans_700Bold",
+    color: "#fff",
+    textAlign: "center",
+    lineHeight: 16,
+  },
+  arrow: { alignItems: "center" },
+  arrowText: {
+    fontSize: 14,
+    color: "rgba(255,255,255,0.6)",
+  },
+});
 
 export default function MarketplaceScreen() {
   const insets = useSafeAreaInsets();
@@ -97,12 +237,14 @@ export default function MarketplaceScreen() {
   const [draftMinPrice, setDraftMinPrice] = useState("");
   const [draftMaxPrice, setDraftMaxPrice] = useState("");
   const [draftGameId, setDraftGameId] = useState<string>("");
+  const [draftCityId, setDraftCityId] = useState<string>("");
 
   // Applied filters
   const [sortBy, setSortBy] = useState<SortBy>("newest");
   const [minPrice, setMinPrice] = useState<number | undefined>();
   const [maxPrice, setMaxPrice] = useState<number | undefined>();
   const [gameId, setGameId] = useState<string>("");
+  const [cityId, setCityId] = useState<string>("");
 
   // Pagination
   const [page, setPage] = useState(0);
@@ -111,34 +253,34 @@ export default function MarketplaceScreen() {
   const loadingMore = useRef(false);
 
   const { data: gamesData } = useGetGames();
+  const { data: citiesData } = useGetGameCities(Number(draftGameId));
   const games = gamesData?.games ?? [];
 
-  const { data, isLoading, isFetching, refetch } = useGetListings(
-    {
-      category: category !== "all" ? category : undefined,
-      search: search || undefined,
-      sortBy,
-      minPrice,
-      maxPrice,
-      gameId: gameId ? Number(gameId) : undefined,
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
-    },
-    {
-      query: {
-        onSuccess: (newData: any) => {
-          const incoming = newData?.listings ?? [];
-          if (page === 0) {
-            setAllListings(incoming);
-          } else {
-            setAllListings((prev) => [...prev, ...incoming]);
-          }
-          setHasMore(incoming.length === PAGE_SIZE);
-          loadingMore.current = false;
-        },
-      },
+  const { data, isLoading, isFetching, isError, refetch } = useGetListings({
+    category: category !== "all" ? category : undefined,
+    search: search || undefined,
+    sortBy,
+    minPrice,
+    maxPrice,
+    gameId: gameId ? Number(gameId) : undefined,
+    cityId: cityId ? Number(cityId) : undefined,
+    limit: PAGE_SIZE,
+    page: page + 1,
+  });
+
+  // React Query v5 removed onSuccess from useQuery — use useEffect instead
+  useEffect(() => {
+    if (data === undefined) return;
+    const incoming = data.listings ?? [];
+    if (page === 0) {
+      setAllListings(incoming);
+    } else {
+      setAllListings((prev) => [...prev, ...incoming]);
     }
-  );
+    setHasMore(incoming.length === PAGE_SIZE);
+    loadingMore.current = false;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
 
   const listings = allListings.length > 0 ? allListings : (data?.listings ?? []);
 
@@ -148,6 +290,7 @@ export default function MarketplaceScreen() {
     setMinPrice(draftMinPrice ? Number(draftMinPrice) : undefined);
     setMaxPrice(draftMaxPrice ? Number(draftMaxPrice) : undefined);
     setGameId(draftGameId);
+    setCityId(draftCityId);
     setPage(0);
     setAllListings([]);
     setHasMore(true);
@@ -159,10 +302,12 @@ export default function MarketplaceScreen() {
     setDraftMinPrice("");
     setDraftMaxPrice("");
     setDraftGameId("");
+    setDraftCityId("");
     setSortBy("newest");
     setMinPrice(undefined);
     setMaxPrice(undefined);
     setGameId("");
+    setCityId("");
     setPage(0);
     setAllListings([]);
     setHasMore(true);
@@ -197,7 +342,7 @@ export default function MarketplaceScreen() {
   };
 
   const hasActiveFilters =
-    sortBy !== "newest" || minPrice !== undefined || maxPrice !== undefined || gameId !== "";
+    sortBy !== "newest" || minPrice !== undefined || maxPrice !== undefined || gameId !== "" || cityId !== "";
 
   function formatPrice(price: number): string {
     return `R$ ${price.toLocaleString("pt-BR")}`;
@@ -257,6 +402,7 @@ export default function MarketplaceScreen() {
                 setDraftMinPrice(minPrice ? String(minPrice) : "");
                 setDraftMaxPrice(maxPrice ? String(maxPrice) : "");
                 setDraftGameId(gameId);
+                setDraftCityId(cityId);
                 setFilterModal(true);
               }}
             >
@@ -329,6 +475,24 @@ export default function MarketplaceScreen() {
         <View style={styles.loader}>
           <ActivityIndicator size="large" color={colors.primary} />
         </View>
+      ) : isError ? (
+        <View style={styles.emptyState}>
+          <Feather name="wifi-off" size={48} color={colors.destructive} />
+          <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+            Erro ao carregar anúncios
+          </Text>
+          <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
+            Verifique sua conexão e tente novamente
+          </Text>
+          <TouchableOpacity
+            onPress={() => refetch()}
+            style={[styles.retryBtn, { backgroundColor: colors.primary }]}
+          >
+            <Text style={{ color: "#fff", fontFamily: "DMSans_600SemiBold", fontSize: 14 }}>
+              Tentar novamente
+            </Text>
+          </TouchableOpacity>
+        </View>
       ) : listings.length === 0 ? (
         <View style={styles.emptyState}>
           <Feather name="shopping-bag" size={48} color={colors.mutedForeground} />
@@ -350,6 +514,9 @@ export default function MarketplaceScreen() {
           columnWrapperStyle={styles.row}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.4}
+          ListHeaderComponent={
+            <PromoBanner onPress={() => router.push("/listing/create" as any)} />
+          }
           ListFooterComponent={
             isFetching && page > 0 ? (
               <View style={styles.footerLoader}>
@@ -376,9 +543,9 @@ export default function MarketplaceScreen() {
             >
               {/* Photo */}
               <View style={[styles.cardPhoto, { backgroundColor: colors.secondary }]}>
-                {item.photos?.[0] ? (
+                {item.photos?.[0]?.url ? (
                   <Image
-                    source={{ uri: item.photos[0] }}
+                    source={{ uri: item.photos[0].url }}
                     style={styles.cardPhotoImage}
                     resizeMode="cover"
                   />
@@ -537,7 +704,7 @@ export default function MarketplaceScreen() {
                         borderColor: draftGameId === "" ? colors.primary : colors.border,
                       },
                     ]}
-                    onPress={() => setDraftGameId("")}
+                    onPress={() => { setDraftGameId(""); setDraftCityId(""); }}
                   >
                     <Text style={[styles.gameChipText, { color: draftGameId === "" ? "#fff" : colors.mutedForeground }]}>
                       Todos
@@ -553,10 +720,52 @@ export default function MarketplaceScreen() {
                           borderColor: draftGameId === String(g.id) ? colors.primary : colors.border,
                         },
                       ]}
-                      onPress={() => setDraftGameId(String(g.id))}
+                      onPress={() => { setDraftGameId(String(g.id)); setDraftCityId(""); }}
                     >
                       <Text style={[styles.gameChipText, { color: draftGameId === String(g.id) ? "#fff" : colors.mutedForeground }]}>
                         {g.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
+            </>
+          )}
+
+          {/* City filter — shown only when a game is selected */}
+          {draftGameId !== "" && (citiesData?.cities ?? []).length > 0 && (
+            <>
+              <Text style={[styles.filterLabel, { color: colors.mutedForeground }]}>Cidade</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={styles.gameRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.gameChip,
+                      {
+                        backgroundColor: draftCityId === "" ? colors.primary : colors.secondary,
+                        borderColor: draftCityId === "" ? colors.primary : colors.border,
+                      },
+                    ]}
+                    onPress={() => setDraftCityId("")}
+                  >
+                    <Text style={[styles.gameChipText, { color: draftCityId === "" ? "#fff" : colors.mutedForeground }]}>
+                      Todas
+                    </Text>
+                  </TouchableOpacity>
+                  {(citiesData?.cities ?? []).map((c: any) => (
+                    <TouchableOpacity
+                      key={c.id}
+                      style={[
+                        styles.gameChip,
+                        {
+                          backgroundColor: draftCityId === String(c.id) ? colors.primary : colors.secondary,
+                          borderColor: draftCityId === String(c.id) ? colors.primary : colors.border,
+                        },
+                      ]}
+                      onPress={() => setDraftCityId(String(c.id))}
+                    >
+                      <Text style={[styles.gameChipText, { color: draftCityId === String(c.id) ? "#fff" : colors.mutedForeground }]}>
+                        {c.name}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -655,8 +864,9 @@ const styles = StyleSheet.create({
   },
   loader: { flex: 1, justifyContent: "center", alignItems: "center" },
   emptyState: { flex: 1, justifyContent: "center", alignItems: "center", gap: 12, padding: 40 },
-  emptyTitle: { fontSize: 17, fontFamily: "DMSans_600SemiBold" },
-  emptySubtitle: { fontSize: 14, fontFamily: "DMSans_400Regular" },
+  emptyTitle: { fontSize: 17, fontFamily: "DMSans_600SemiBold", textAlign: "center" },
+  emptySubtitle: { fontSize: 14, fontFamily: "DMSans_400Regular", textAlign: "center" },
+  retryBtn: { paddingHorizontal: 24, paddingVertical: 12, borderRadius: 12, marginTop: 4 },
   listContent: { paddingHorizontal: 8, paddingTop: 12 },
   row: { gap: 0 },
   footerLoader: { alignItems: "center", paddingVertical: 20 },

@@ -115,33 +115,29 @@ const STATUS_CONFIG: Record<
 
 // ─── Timeline step ────────────────────────────────────────────────────────────
 
+// Cada item = um step visual. O índice no array é o step index (0-6).
 const FLOW_STEPS = [
-  { key: "pending_acceptance", label: "Pedido enviado" },
-  { key: "negotiating",        label: "Em negociação" },
-  { key: "pix_pending",        label: "Aguardando pagamento" },
-  { key: "pix_confirmed",      label: "Pagamento confirmado" },
-  { key: "proof_sent",         label: "Prova enviada" },
-  { key: "completed",          label: "Concluído" },
+  { label: "Pedido enviado" },       // 0
+  { label: "Em negociação" },        // 1
+  { label: "Aguardando pagamento" }, // 2
+  { label: "Pagamento confirmado" }, // 3
+  { label: "Aguardando prova" },     // 4  ← novo
+  { label: "Prova enviada" },        // 5
+  { label: "Concluído" },            // 6
 ];
 
-const FLOW_ORDER = [
-  "pending_acceptance",
-  "negotiating",
-  "accepted",
-  "pix_pending",
-  "pix_confirmed",
-  "proof_sent",
-  "confirmed",
-  "completed",
-];
-
+// Retorna qual step index está ATIVO para cada status do banco
 function getFlowIndex(status: string, hasCounterOffer?: boolean): number {
-  // Se há contra-proposta ativa, o step "Em negociação" está ativo
-  if (status === "pending_acceptance" && hasCounterOffer) {
-    return FLOW_ORDER.indexOf("negotiating");
+  if (status === "pending_acceptance") return hasCounterOffer ? 1 : 0;
+  switch (status) {
+    case "accepted":
+    case "pix_pending":   return 2;
+    case "pix_confirmed": return 4; // "Pagamento confirmado" fica done, "Aguardando prova" fica ativo
+    case "proof_sent":    return 5;
+    case "confirmed":
+    case "completed":     return 6;
+    default:              return -1;
   }
-  const idx = FLOW_ORDER.indexOf(status);
-  return idx >= 0 ? idx : -1;
 }
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
@@ -173,9 +169,8 @@ function Timeline({ status, hasCounterOffer, colors }: { status: string; hasCoun
   return (
     <View style={[styles.timelineCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
       {FLOW_STEPS.map((step, i) => {
-        const stepIdx = getFlowIndex(step.key, false);
-        const done = stepIdx <= currentIdx;
-        const active = stepIdx === currentIdx;
+        const done   = i <= currentIdx;
+        const active = i === currentIdx;
 
         return (
           <View key={step.key} style={styles.timelineRow}>

@@ -44,7 +44,7 @@ export default function ProfileScreen() {
   ] as const;
 
   function getXpInfo(xp: number) {
-    let current = XP_LEVELS[0]!;
+    let current: (typeof XP_LEVELS)[number] = XP_LEVELS[0]!;
     for (const lvl of XP_LEVELS) {
       if (xp >= lvl.minXp) current = lvl;
     }
@@ -65,7 +65,7 @@ export default function ProfileScreen() {
     { icon: "zap", label: "XP e missões", onPress: () => router.push("/missions" as never) },
     { icon: "award", label: "Conquistas", onPress: () => router.push("/profile/achievements" as never) },
     { icon: "inbox", label: "Meus itens na Garagem", onPress: () => router.push("/consignment" as never) },
-    { icon: "crown" as "zap", label: "Assinatura Premium", onPress: () => router.push("/premium" as never), highlight: true },
+    { icon: "star" as "star", label: "Assinatura Premium", onPress: () => router.push("/premium" as never), highlight: true },
     { icon: "settings", label: "Configurações", onPress: () => router.push("/profile/edit" as never) },
   ];
 
