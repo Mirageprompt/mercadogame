@@ -414,23 +414,25 @@ async function seedPresentation() {
   const counterAmount1 = p1 * 0.9;
 
   await db.insert(negotiationsTable).values({
-    listingId:          lucFerrari.id,
-    buyerId:            fernandaId,
-    sellerId:           lucasId,
-    amount:             String(p1),
-    platformFeePct:     String(feePct),
-    platformFeeAmount:  String(fee1),
-    netAmount:          String(net1),
-    status:             "pending_acceptance",
-    counterOfferAmount: String(counterAmount1),
-    counterOfferPct:    String(discountPct1),
-    counterOfferAt:     hoursAgo(1),
-    counterOfferExpiresAt: new Date(Date.now() + 23 * 60 * 60 * 1000),
-    createdAt:          hoursAgo(3),
-    updatedAt:          hoursAgo(1),
+    listingId:              lucFerrari.id,
+    buyerId:                fernandaId,
+    sellerId:               lucasId,
+    amount:                 String(p1),
+    platformFeePct:         String(feePct),
+    platformFeeAmount:      String(fee1),
+    netAmount:              String(net1),
+    status:                 "accepted",  // aceite feito, ambos podem negociar
+    acceptedAt:             hoursAgo(2),
+    counterOfferAmount:     String(counterAmount1),
+    counterOfferPct:        String(discountPct1),
+    counterOfferAt:         hoursAgo(1),
+    counterOfferExpiresAt:  new Date(Date.now() + 23 * 60 * 60 * 1000),
+    counterOfferByUserId:   lucasId,     // Lucas fez a proposta → Fernanda vê o card
+    createdAt:              hoursAgo(3),
+    updatedAt:              hoursAgo(1),
   });
   console.log(`  ✅ Neg #1 — Ferrari SF90 | Status: Em negociação`);
-  console.log(`           Lucas ofereceu 10% off: R$ ${counterAmount1.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}\n`);
+  console.log(`           Lucas propôs 10% off → R$ ${counterAmount1.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Fernanda decide)\n`);
 
   // ── Negociação 2: Aguardando pagamento (pix_pending) ─────────────────────
   const p2 = Number(lucBugatti.price);

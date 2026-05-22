@@ -53,6 +53,7 @@ function formatNegotiation(
     counterOfferPct: n.counterOfferPct !== null ? Number(n.counterOfferPct) : null,
     counterOfferAt: n.counterOfferAt?.toISOString() ?? null,
     counterOfferExpiresAt: n.counterOfferExpiresAt?.toISOString() ?? null,
+    counterOfferByUserId: n.counterOfferByUserId ?? null,
     listing: extras?.listing ?? null,
     buyer: extras?.buyer ?? null,
     seller: extras?.seller ?? null,
@@ -290,8 +291,70 @@ router.post("/:id/accept", requireAuth, async (req: AuthenticatedRequest, res) =
     const [updated] = await db
       .update(negotiationsTable)
       .set({
-        status: "pix_pending",
+        status: "accepted",
         acceptedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(negotiationsTable.id, negotiation.id))
+      .returning();
+
+    res.json(formatNegotiation(updated!));
+  } catch (err) {
+    logger.error({ err }, "Erro ao aceitar negociação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// POST /negotiations/:id/pay  (comprador inicia pagamento após aceite)
+router.post("/:id/pay", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const [negotiation] = await db
+      .select()
+      .from(negotiationsTable)
+      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.buyerId, req.user!.id)))
+      .limit(1);
+
+    if (!negotiation) {
+      res.status(404).json({ error: "NotFound", message: "Negociação não encontrada." });
+      return;
+    }
+
+    if (negotiation.status !== "accepted") {
+      res.status(400).json({ error: "BadRequest", message: "Negociação não está no estado correto para pagamento." });
+      return;
+    }
+
+    const [buyer] = await db
+      .select({ name: usersTable.name, cpf: usersTable.cpf })
+      .from(usersTable)
+      .where(eq(usersTable.id, negotiation.buyerId))
+      .limit(1);
+
+    if (!buyer) {
+      res.status(404).json({ error: "NotFound", message: "Comprador não encontrado." });
+      return;
+    }
+
+    const [listing] = await db
+      .select({ title: listingsTable.title })
+      .from(listingsTable)
+      .where(eq(listingsTable.id, negotiation.listingId))
+      .limit(1);
+
+    const pix = await createPixPayment({
+      negotiationId: negotiation.id,
+      amount: Number(negotiation.amount),
+      description: listing?.title
+        ? `MercadoGame: ${listing.title.slice(0, 60)}`
+        : "Compra no MercadoGame",
+      buyerCpf: buyer.cpf,
+      buyerName: buyer.name,
+    });
+
+    const [updated] = await db
+      .update(negotiationsTable)
+      .set({
+        status: "pix_pending",
         pixPaymentId: pix.paymentId,
         pixCopyPaste: pix.copyPaste,
         pixQrCode: pix.qrCodeBase64,
@@ -538,7 +601,8 @@ router.post("/:id/dispute", requireAuth, async (req: AuthenticatedRequest, res) 
 
 // ─── Counter-offer endpoints ─────────────────────────────────────────────────
 
-// POST /negotiations/:id/counter-offer  (vendedor faz contra-proposta com desconto)
+// POST /negotiations/:id/counter-offer
+// Comprador OU vendedor fazem contra-proposta após aceite (status "accepted")
 router.post("/:id/counter-offer", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const discountPctRaw = Number(req.body.discountPct);
@@ -546,12 +610,20 @@ router.post("/:id/counter-offer", requireAuth, async (req: AuthenticatedRequest,
       res.status(400).json({ error: "BadRequest", message: "discountPct deve ser um número entre 1 e 30." });
       return;
     }
-    const discountPct = Math.round(discountPctRaw * 100) / 100; // arredondar para 2 casas
+    const discountPct = Math.round(discountPctRaw * 100) / 100;
+
+    const negId = stringParam(req, "id");
+    const userId = req.user!.id;
 
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
-      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.sellerId, req.user!.id)))
+      .where(
+        and(
+          eq(negotiationsTable.id, negId),
+          or(eq(negotiationsTable.buyerId, userId), eq(negotiationsTable.sellerId, userId)),
+        ),
+      )
       .limit(1);
 
     if (!negotiation) {
@@ -559,21 +631,19 @@ router.post("/:id/counter-offer", requireAuth, async (req: AuthenticatedRequest,
       return;
     }
 
-    if (negotiation.status !== "pending_acceptance") {
-      res.status(400).json({ error: "BadRequest", message: "Contra-proposta só pode ser feita no estado pendente." });
+    if (negotiation.status !== "accepted") {
+      res.status(400).json({ error: "BadRequest", message: "Contra-proposta só pode ser feita após o aceite da negociação." });
       return;
     }
 
     if (negotiation.counterOfferAt !== null) {
-      res.status(400).json({ error: "BadRequest", message: "Contra-proposta já enviada. Aguarde a resposta do comprador." });
+      res.status(400).json({ error: "BadRequest", message: "Já existe uma contra-proposta ativa. Aguarde a resposta." });
       return;
     }
 
     const originalAmount = Number(negotiation.amount);
     const discountAmount = (originalAmount * discountPct) / 100;
     const counterOfferAmount = Math.round((originalAmount - discountAmount) * 100) / 100;
-
-    // Validade de 24h para o comprador responder
     const counterOfferExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
     const [updated] = await db
@@ -583,12 +653,13 @@ router.post("/:id/counter-offer", requireAuth, async (req: AuthenticatedRequest,
         counterOfferPct: String(discountPct),
         counterOfferAt: new Date(),
         counterOfferExpiresAt,
+        counterOfferByUserId: userId,
         updatedAt: new Date(),
       })
       .where(eq(negotiationsTable.id, negotiation.id))
       .returning();
 
-    logger.info({ negotiationId: negotiation.id, discountPct }, "Contra-proposta enviada pelo vendedor");
+    logger.info({ negotiationId: negotiation.id, discountPct, userId }, "Contra-proposta enviada");
     res.json(formatNegotiation(updated!));
   } catch (err) {
     logger.error({ err }, "Erro ao enviar contra-proposta");
@@ -596,13 +667,22 @@ router.post("/:id/counter-offer", requireAuth, async (req: AuthenticatedRequest,
   }
 });
 
-// POST /negotiations/:id/accept-counter  (comprador aceita contra-proposta)
+// POST /negotiations/:id/accept-counter
+// A parte que NÃO fez a contra-proposta a aceita → atualiza valor, limpa campos, permanece "accepted"
 router.post("/:id/accept-counter", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const negId = stringParam(req, "id");
+    const userId = req.user!.id;
+
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
-      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.buyerId, req.user!.id)))
+      .where(
+        and(
+          eq(negotiationsTable.id, negId),
+          or(eq(negotiationsTable.buyerId, userId), eq(negotiationsTable.sellerId, userId)),
+        ),
+      )
       .limit(1);
 
     if (!negotiation) {
@@ -610,14 +690,19 @@ router.post("/:id/accept-counter", requireAuth, async (req: AuthenticatedRequest
       return;
     }
 
-    if (negotiation.status !== "pending_acceptance" || !negotiation.counterOfferAmount) {
+    if (negotiation.status !== "accepted" || !negotiation.counterOfferAmount) {
       res.status(400).json({ error: "BadRequest", message: "Nenhuma contra-proposta ativa para aceitar." });
       return;
     }
 
-    // Verificar se a oferta ainda é válida
+    // Apenas quem NÃO fez a proposta pode aceitar
+    if (negotiation.counterOfferByUserId === userId) {
+      res.status(403).json({ error: "Forbidden", message: "Você não pode aceitar sua própria contra-proposta." });
+      return;
+    }
+
     if (negotiation.counterOfferExpiresAt && negotiation.counterOfferExpiresAt < new Date()) {
-      res.status(400).json({ error: "BadRequest", message: "Contra-proposta expirada. Solicite uma nova negociação." });
+      res.status(400).json({ error: "BadRequest", message: "Contra-proposta expirada." });
       return;
     }
 
@@ -628,20 +713,6 @@ router.post("/:id/accept-counter", requireAuth, async (req: AuthenticatedRequest
     const feeAmount = Math.round((newAmount * feePct) / 100 * 100) / 100;
     const netAmount = Math.round((newAmount - feeAmount) * 100) / 100;
 
-    // Gerar PIX com o novo valor
-    const [buyer] = await db.select({ name: usersTable.name, cpf: usersTable.cpf })
-      .from(usersTable).where(eq(usersTable.id, negotiation.buyerId)).limit(1);
-    const [listing] = await db.select({ title: listingsTable.title })
-      .from(listingsTable).where(eq(listingsTable.id, negotiation.listingId)).limit(1);
-
-    const pix = await createPixPayment({
-      negotiationId: negotiation.id,
-      amount: newAmount,
-      description: listing?.title ? `MercadoGame: ${listing.title.slice(0, 60)}` : "Compra no MercadoGame",
-      buyerCpf: buyer?.cpf ?? "",
-      buyerName: buyer?.name ?? "",
-    });
-
     const [updated] = await db
       .update(negotiationsTable)
       .set({
@@ -649,23 +720,18 @@ router.post("/:id/accept-counter", requireAuth, async (req: AuthenticatedRequest
         platformFeePct: String(feePct),
         platformFeeAmount: String(feeAmount),
         netAmount: String(netAmount),
-        status: "pix_pending",
-        acceptedAt: new Date(),
-        pixPaymentId: pix.paymentId,
-        pixCopyPaste: pix.copyPaste,
-        pixQrCode: pix.qrCodeBase64,
-        pixExpiresAt: pix.expiresAt,
-        // Limpar campos de contra-proposta
+        // Manter "accepted" — comprador ainda precisa clicar em "Pagar"
         counterOfferAmount: null,
         counterOfferPct: null,
         counterOfferAt: null,
         counterOfferExpiresAt: null,
+        counterOfferByUserId: null,
         updatedAt: new Date(),
       })
       .where(eq(negotiationsTable.id, negotiation.id))
       .returning();
 
-    logger.info({ negotiationId: negotiation.id, newAmount }, "Comprador aceitou contra-proposta");
+    logger.info({ negotiationId: negotiation.id, newAmount }, "Contra-proposta aceita");
     res.json(formatNegotiation(updated!));
   } catch (err) {
     logger.error({ err }, "Erro ao aceitar contra-proposta");
@@ -673,13 +739,22 @@ router.post("/:id/accept-counter", requireAuth, async (req: AuthenticatedRequest
   }
 });
 
-// POST /negotiations/:id/reject-counter  (comprador rejeita contra-proposta → cancela negociação)
+// POST /negotiations/:id/reject-counter
+// Rejeita a contra-proposta → limpa campos, permanece "accepted" para nova rodada
 router.post("/:id/reject-counter", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const negId = stringParam(req, "id");
+    const userId = req.user!.id;
+
     const [negotiation] = await db
       .select()
       .from(negotiationsTable)
-      .where(and(eq(negotiationsTable.id, stringParam(req, "id")), eq(negotiationsTable.buyerId, req.user!.id)))
+      .where(
+        and(
+          eq(negotiationsTable.id, negId),
+          or(eq(negotiationsTable.buyerId, userId), eq(negotiationsTable.sellerId, userId)),
+        ),
+      )
       .limit(1);
 
     if (!negotiation) {
@@ -687,26 +762,30 @@ router.post("/:id/reject-counter", requireAuth, async (req: AuthenticatedRequest
       return;
     }
 
-    if (negotiation.status !== "pending_acceptance" || !negotiation.counterOfferAmount) {
+    if (negotiation.status !== "accepted" || !negotiation.counterOfferAmount) {
       res.status(400).json({ error: "BadRequest", message: "Nenhuma contra-proposta ativa para rejeitar." });
+      return;
+    }
+
+    if (negotiation.counterOfferByUserId === userId) {
+      res.status(403).json({ error: "Forbidden", message: "Você não pode rejeitar sua própria contra-proposta." });
       return;
     }
 
     const [updated] = await db
       .update(negotiationsTable)
       .set({
-        status: "cancelled",
-        cancelledAt: new Date(),
         counterOfferAmount: null,
         counterOfferPct: null,
         counterOfferAt: null,
         counterOfferExpiresAt: null,
+        counterOfferByUserId: null,
         updatedAt: new Date(),
       })
       .where(eq(negotiationsTable.id, negotiation.id))
       .returning();
 
-    logger.info({ negotiationId: negotiation.id }, "Comprador rejeitou contra-proposta");
+    logger.info({ negotiationId: negotiation.id }, "Contra-proposta rejeitada");
     res.json(formatNegotiation(updated!));
   } catch (err) {
     logger.error({ err }, "Erro ao rejeitar contra-proposta");

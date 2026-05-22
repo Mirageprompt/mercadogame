@@ -49,11 +49,11 @@ const STATUS_CONFIG: Record<
     description: "O vendedor tem 5 minutos para aceitar ou rejeitar a negociação.",
   },
   accepted: {
-    label: "Aceito – Pague o PIX",
-    color: "#3B82F6",
-    bg: "#3B82F620",
-    icon: "credit-card",
-    description: "A negociação foi aceita. Realize o pagamento via PIX.",
+    label: "Em negociação",
+    color: "#7C3AED",
+    bg: "#7C3AED20",
+    icon: "repeat",
+    description: "Negociação aceita! Negocie o valor ou vá direto para o pagamento.",
   },
   pix_pending: {
     label: "PIX pendente",
@@ -127,16 +127,16 @@ const FLOW_STEPS = [
 ];
 
 // Retorna qual step index está ATIVO para cada status do banco
-function getFlowIndex(status: string, hasCounterOffer?: boolean): number {
-  if (status === "pending_acceptance") return hasCounterOffer ? 1 : 0;
+function getFlowIndex(status: string): number {
   switch (status) {
-    case "accepted":
-    case "pix_pending":   return 2;
-    case "pix_confirmed": return 4; // "Pagamento confirmado" fica done, "Aguardando prova" fica ativo
-    case "proof_sent":    return 5;
+    case "pending_acceptance": return 0;
+    case "accepted":           return 1;
+    case "pix_pending":        return 2;
+    case "pix_confirmed":      return 4; // 3=done, 4=ativo ("Aguardando prova")
+    case "proof_sent":         return 5;
     case "confirmed":
-    case "completed":     return 6;
-    default:              return -1;
+    case "completed":          return 6;
+    default:                   return -1;
   }
 }
 
@@ -160,8 +160,8 @@ function StatusBanner({ negotiation, colors }: { negotiation: Negotiation; color
   );
 }
 
-function Timeline({ status, hasCounterOffer, colors }: { status: string; hasCounterOffer?: boolean; colors: any }) {
-  const currentIdx = getFlowIndex(status, hasCounterOffer);
+function Timeline({ status, colors }: { status: string; colors: any }) {
+  const currentIdx = getFlowIndex(status);
   const isTerminal = ["cancelled", "disputed", "dispute_resolved"].includes(status);
 
   if (isTerminal) return null;
@@ -1615,7 +1615,7 @@ export default function NegotiationHubScreen() {
   // ── Action handlers ──────────────────────────────────────────────────────
 
   function handleAccept() {
-    Alert.alert("Aceitar negociação?", "O comprador será notificado para realizar o pagamento PIX.", [
+    Alert.alert("Aceitar negociação?", "A negociação será aberta. O comprador poderá negociar ou ir direto para o pagamento.", [
       { text: "Cancelar", style: "cancel" },
       {
         text: "Aceitar",
@@ -1726,24 +1726,23 @@ export default function NegotiationHubScreen() {
     if (!id || !token) return;
     setPixLoading(true);
     try {
-      const res = await fetch(`${getApiUrl()}/api/payments/pix`, {
+      const res = await fetch(`${getApiUrl()}/api/negotiations/${id}/pay`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ negotiationId: id }),
       });
       if (!res.ok) {
         Alert.alert("Erro", "Não foi possível gerar o PIX. Tente novamente.");
         return;
       }
-      const data = await res.json() as {
-        copyPaste: string;
-        qrCodeBase64: string | null;
-        expiresAt: string;
-      };
-      setLocalPixData(data);
+      const data = await res.json() as any;
+      setLocalPixData({
+        copyPaste: data.pixCopyPaste ?? "",
+        qrCodeBase64: data.pixQrCode ?? null,
+        expiresAt: data.pixExpiresAt ?? "",
+      });
       refetch();
     } catch {
       Alert.alert("Erro", "Falha na conexão. Tente novamente.");
@@ -1834,9 +1833,10 @@ export default function NegotiationHubScreen() {
 
   async function handleAcceptCounterOffer() {
     if (!id || !token) return;
+    const neg = negotiation as any;
     Alert.alert(
       "Aceitar proposta?",
-      `Você vai comprar com ${(negotiation as any)?.counterOfferPct ?? 0}% de desconto. O pagamento PIX será gerado.`,
+      `Novo valor: R$ ${Number(neg?.counterOfferAmount ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (${neg?.counterOfferPct ?? 0}% de desconto). O valor da negociação será atualizado.`,
       [
         { text: "Não", style: "cancel" },
         {
@@ -1853,7 +1853,7 @@ export default function NegotiationHubScreen() {
                 return;
               }
               refetch();
-              Alert.alert("✅ Proposta aceita!", "O PIX foi gerado. Realize o pagamento para concluir.");
+              Alert.alert("✅ Proposta aceita!", "O valor foi atualizado. Agora você pode ir para o pagamento.");
             } catch {
               Alert.alert("Erro", "Falha na conexão. Tente novamente.");
             } finally {
@@ -1869,7 +1869,7 @@ export default function NegotiationHubScreen() {
     if (!id || !token) return;
     Alert.alert(
       "Recusar proposta?",
-      "A negociação será cancelada.",
+      "A contra-proposta será recusada. A negociação continua em aberto.",
       [
         { text: "Não", style: "cancel" },
         {
@@ -1978,19 +1978,105 @@ export default function NegotiationHubScreen() {
         )}
 
         {/* ─ Timeline ─ */}
-        <Timeline
-          status={status}
-          hasCounterOffer={!!(negotiation as any).counterOfferAt}
-          colors={colors}
-        />
+        <Timeline status={status} colors={colors} />
 
         {/* ─ Amount card ─ */}
         <AmountCard negotiation={negotiation} colors={colors} />
 
         {/* ─── Phase-specific sections ─── */}
 
-        {/* PIX Payment initiation: buyer sees this when status=accepted */}
-        {isBuyer && status === "accepted" && !localPixData && (
+        {/* ─── pending_acceptance: seller responde (Aceitar ou Rejeitar) ─── */}
+        {isSeller && status === "pending_acceptance" && (
+          <View style={[styles.sellerJudgeCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+              Responder à negociação
+            </Text>
+            <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+              Aceite para abrir a negociação ou rejeite para encerrar.
+            </Text>
+            <View style={styles.judgeActions}>
+              <TouchableOpacity
+                style={[styles.judgeBtn, { backgroundColor: "#EF444420", borderColor: "#EF4444", borderWidth: 1 }]}
+                onPress={handleReject}
+                disabled={rejecting}
+              >
+                {rejecting ? <ActivityIndicator size="small" color="#EF4444" /> : (
+                  <Text style={[styles.judgeBtnText, { color: "#EF4444" }]}>Rejeitar</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.judgeBtn, { backgroundColor: colors.primary, flex: 1.4 }]}
+                onPress={handleAccept}
+                disabled={accepting}
+              >
+                {accepting ? <ActivityIndicator size="small" color={colors.primaryForeground} /> : (
+                  <Text style={[styles.judgeBtnText, { color: colors.primaryForeground }]}>Aceitar</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* ─── accepted: contra-proposta ativa — quem FEZ vê "aguardando" ─── */}
+        {status === "accepted" && !!(negotiation as any).counterOfferAt &&
+          (negotiation as any).counterOfferByUserId === user?.id && (
+          <View style={[styles.sellerJudgeCard, { backgroundColor: "#7C3AED15", borderColor: "#7C3AED50" }]}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={{ fontSize: 20 }}>⚡</Text>
+              <Text style={[styles.sectionTitle, { color: "#7C3AED" }]}>Contra-proposta enviada!</Text>
+            </View>
+            <Text style={[styles.pixHint, { color: "#7C3AED99" }]}>
+              Você propôs {(negotiation as any).counterOfferPct}% de desconto →{" "}
+              R$ {Number((negotiation as any).counterOfferAmount).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}.{" "}
+              Aguardando resposta.
+            </Text>
+            {(negotiation as any).counterOfferExpiresAt && (
+              <Text style={[styles.pixExpiry, { color: "#7C3AED" }]}>
+                ⏱ Válida até:{" "}
+                {new Date((negotiation as any).counterOfferExpiresAt).toLocaleString("pt-BR")}
+              </Text>
+            )}
+          </View>
+        )}
+
+        {/* ─── accepted: contra-proposta ativa — quem RECEBEU vê Accept/Reject ─── */}
+        {status === "accepted" && !!(negotiation as any).counterOfferAmount &&
+          (negotiation as any).counterOfferByUserId !== null &&
+          (negotiation as any).counterOfferByUserId !== user?.id && (
+          <BuyerCounterOfferSection
+            originalAmount={Number(negotiation.amount)}
+            counterAmount={Number((negotiation as any).counterOfferAmount)}
+            counterPct={Number((negotiation as any).counterOfferPct)}
+            expiresAt={(negotiation as any).counterOfferExpiresAt ?? null}
+            onAccept={handleAcceptCounterOffer}
+            onReject={handleRejectCounterOffer}
+            accepting={counterAcceptLoading}
+            rejecting={counterRejectLoading}
+            colors={colors}
+          />
+        )}
+
+        {/* ─── accepted: sem contra-proposta ativa — ambos podem propor ─── */}
+        {status === "accepted" && !(negotiation as any).counterOfferAt && (
+          <View style={[styles.sellerJudgeCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Feather name="repeat" size={16} color="#7C3AED" />
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Negociação em aberto</Text>
+            </View>
+            <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
+              Faça uma contra-proposta com desconto ou prossiga para o pagamento.
+            </Text>
+            <TouchableOpacity
+              style={[styles.judgeBtn, { backgroundColor: "#7C3AED20", borderColor: "#7C3AED", borderWidth: 1, alignSelf: "flex-start", paddingHorizontal: 20 }]}
+              onPress={() => setCounterOfferModalVisible(true)}
+            >
+              <Text style={[styles.judgeBtnText, { color: "#7C3AED" }]}>⚡ Contra-proposta</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* ─── accepted: comprador — opções de pagamento (sem contra-proposta ativa de/para ele) ─── */}
+        {isBuyer && status === "accepted" && !(negotiation as any).counterOfferAt && !localPixData && (
           <PaymentChoiceSection
             colors={colors}
             loading={pixLoading}
@@ -2027,80 +2113,6 @@ export default function NegotiationHubScreen() {
             colors={colors}
             onConfirm={handleConfirmDelivery}
             onDispute={() => setDisputeModalVisible(true)}
-          />
-        )}
-
-        {/* Seller: pending_acceptance SEM contra-proposta → Accept / Reject / Counter */}
-        {isSeller && status === "pending_acceptance" && !(negotiation as any).counterOfferAt && (
-          <View style={[styles.sellerJudgeCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              Responder à negociação
-            </Text>
-            <Text style={[styles.pixHint, { color: colors.mutedForeground }]}>
-              Aceite, rejeite ou faça uma contra-proposta com desconto.
-            </Text>
-            <View style={styles.judgeActions}>
-              <TouchableOpacity
-                style={[styles.judgeBtn, { backgroundColor: "#EF444420", borderColor: "#EF4444", borderWidth: 1 }]}
-                onPress={handleReject}
-                disabled={rejecting}
-              >
-                {rejecting ? <ActivityIndicator size="small" color="#EF4444" /> : (
-                  <Text style={[styles.judgeBtnText, { color: "#EF4444" }]}>Rejeitar</Text>
-                )}
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.judgeBtn, { backgroundColor: "#7C3AED20", borderColor: "#7C3AED", borderWidth: 1 }]}
-                onPress={() => setCounterOfferModalVisible(true)}
-              >
-                <Text style={[styles.judgeBtnText, { color: "#7C3AED" }]}>Proposta</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.judgeBtn, { backgroundColor: colors.primary, flex: 1.3 }]}
-                onPress={handleAccept}
-                disabled={accepting}
-              >
-                {accepting ? <ActivityIndicator size="small" color={colors.primaryForeground} /> : (
-                  <Text style={[styles.judgeBtnText, { color: colors.primaryForeground }]}>Aceitar</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* Seller: pending_acceptance COM contra-proposta → aguardando comprador */}
-        {isSeller && status === "pending_acceptance" && !!(negotiation as any).counterOfferAt && (
-          <View style={[styles.sellerJudgeCard, { backgroundColor: "#7C3AED15", borderColor: "#7C3AED50" }]}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ fontSize: 20 }}>⚡</Text>
-              <Text style={[styles.sectionTitle, { color: "#7C3AED" }]}>Contra-proposta enviada!</Text>
-            </View>
-            <Text style={[styles.pixHint, { color: "#7C3AED99" }]}>
-              Você ofereceu {(negotiation as any).counterOfferPct}% de desconto (R${" "}
-              {Number((negotiation as any).counterOfferAmount).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}).
-              Aguardando resposta do comprador.
-            </Text>
-            {(negotiation as any).counterOfferExpiresAt && (
-              <Text style={[styles.pixExpiry, { color: "#7C3AED" }]}>
-                ⏱ Válida até:{" "}
-                {new Date((negotiation as any).counterOfferExpiresAt).toLocaleString("pt-BR")}
-              </Text>
-            )}
-          </View>
-        )}
-
-        {/* Buyer: ver contra-proposta do vendedor */}
-        {isBuyer && status === "pending_acceptance" && !!(negotiation as any).counterOfferAmount && (
-          <BuyerCounterOfferSection
-            originalAmount={Number(negotiation.amount)}
-            counterAmount={Number((negotiation as any).counterOfferAmount)}
-            counterPct={Number((negotiation as any).counterOfferPct)}
-            expiresAt={(negotiation as any).counterOfferExpiresAt ?? null}
-            onAccept={handleAcceptCounterOffer}
-            onReject={handleRejectCounterOffer}
-            accepting={counterAcceptLoading}
-            rejecting={counterRejectLoading}
-            colors={colors}
           />
         )}
 
