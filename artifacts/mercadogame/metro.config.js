@@ -20,12 +20,4 @@ config.resolver = {
   },
 };
 
-// Force transform of ALL node_modules so Babel can transpile private class fields
-// (#x, #y, #width, #height) that hermesc on Windows cannot handle natively.
-// This ensures compatibility between local OTA updates and EAS Build.
-config.transformer = {
-  ...config.transformer,
-  transformIgnorePatterns: [],
-};
-
 module.exports = config;
