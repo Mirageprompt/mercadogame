@@ -27,6 +27,7 @@ export default function AdminScreen() {
     { icon: "users", label: "Gerenciar usuários", badge: stats?.pendingVerifications ?? 0, onPress: () => router.push("/admin/users" as any) },
     { icon: "shield", label: "Fila de verificação", badge: (queue?.users ?? []).length, onPress: () => router.push("/admin/verifications" as any) },
     { icon: "alert-triangle", label: "Disputas abertas", badge: stats?.openDisputes ?? 0, onPress: () => router.push("/admin/disputes" as any) },
+    { icon: "tag", label: "Anúncios", badge: 0, onPress: () => router.push("/admin/listings" as any) },
     { icon: "shopping-bag", label: "Garagem (Admin)", badge: 0, onPress: () => router.push("/admin/garagem" as any) },
     { icon: "bar-chart-2", label: "Relatórios", badge: 0, onPress: () => router.push("/admin/reports" as any) },
   ];

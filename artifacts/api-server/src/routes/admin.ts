@@ -13,7 +13,7 @@ import {
   listingPhotosTable,
   xpEventsTable,
 } from "@workspace/db/schema";
-import { eq, desc, ilike, or, and, sql, gte, lt, gt } from "drizzle-orm";
+import { eq, desc, ilike, or, and, sql, gte, lt, gt, inArray } from "drizzle-orm";
 import { requireAdmin, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { formatUser } from "./auth.js";
 import { sendPushNotification } from "../services/push-notifications.js";
@@ -275,7 +275,7 @@ router.get("/disputes", requireAdmin, async (req, res) => {
         ? await db
             .select({ id: usersTable.id, name: usersTable.name })
             .from(usersTable)
-            .where(sql`${usersTable.id} = ANY(${userIds})`)
+            .where(inArray(usersTable.id, userIds))
         : [];
 
     const userMap = users.reduce(
@@ -317,7 +317,7 @@ router.put("/disputes/:id", requireAdmin, async (req: AuthenticatedRequest, res)
     await db
       .update(disputesTable)
       .set({
-        status: resolution as "open" | "resolved_buyer" | "resolved_seller" | "closed",
+        status: resolution as "open" | "under_review" | "resolved_buyer" | "resolved_seller" | "cancelled",
         adminNotes,
         resolvedBy: req.user!.id,
         resolvedAt: new Date(),
@@ -596,7 +596,7 @@ router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedReque
       .values({
         userId: item.authorizedSellerId ?? item.ownerId,
         gameId: gameIdNum,
-        cityId: cityIdNum > 0 ? cityIdNum : null,
+        cityId: cityIdNum > 0 ? cityIdNum : sql`NULL`,
         category: "kk",
         listingCode,
         title: item.title,
@@ -654,6 +654,206 @@ router.post("/garagem/:id/publish", requireAdmin, async (req: AuthenticatedReque
     });
   } catch (err) {
     logger.error({ err }, "Erro ao publicar consignação");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// ─── GET /admin/export/users ─── CSV de usuários ──────────────────────────────
+router.get("/export/users", requireAdmin, async (_req, res) => {
+  try {
+    const users = await db
+      .select({
+        id: usersTable.id,
+        name: usersTable.name,
+        phone: usersTable.phone,
+        cpf: usersTable.cpf,
+        role: usersTable.role,
+        verificationStatus: usersTable.verificationStatus,
+        xp: usersTable.xp,
+        sellerBadge: usersTable.sellerBadge,
+        premiumUntil: usersTable.premiumUntil,
+        createdAt: usersTable.createdAt,
+      })
+      .from(usersTable)
+      .orderBy(desc(usersTable.createdAt))
+      .limit(10000);
+
+    const header = "id,nome,telefone,cpf,cargo,status_verificacao,xp,badge,premium_ate,criado_em\n";
+    const rows = users.map((u) => {
+      const cols = [
+        u.id,
+        `"${(u.name ?? "").replace(/"/g, '""')}"`,
+        u.phone ?? "",
+        u.cpf ?? "",
+        u.role ?? "",
+        u.verificationStatus ?? "",
+        u.xp ?? 0,
+        u.sellerBadge ?? "",
+        u.premiumUntil ? u.premiumUntil.toISOString() : "",
+        u.createdAt.toISOString(),
+      ];
+      return cols.join(",");
+    });
+
+    const csv = header + rows.join("\n");
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="usuarios_${Date.now()}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    logger.error({ err }, "Erro ao exportar usuários CSV");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// ─── GET /admin/export/negotiations ─── CSV de negociações ────────────────────
+router.get("/export/negotiations", requireAdmin, async (_req, res) => {
+  try {
+    const negs = await db
+      .select({
+        id: negotiationsTable.id,
+        status: negotiationsTable.status,
+        amount: negotiationsTable.amount,
+        buyerId: negotiationsTable.buyerId,
+        sellerId: negotiationsTable.sellerId,
+        listingId: negotiationsTable.listingId,
+        createdAt: negotiationsTable.createdAt,
+        paidAt: negotiationsTable.paidAt,
+        completedAt: negotiationsTable.completedAt,
+        platformFeeAmount: negotiationsTable.platformFeeAmount,
+      })
+      .from(negotiationsTable)
+      .orderBy(desc(negotiationsTable.createdAt))
+      .limit(10000);
+
+    const header = "id,status,valor,taxa_plataforma,comprador_id,vendedor_id,anuncio_id,criado_em,pago_em,concluido_em\n";
+    const rows = negs.map((n) => {
+      const cols = [
+        n.id,
+        n.status ?? "",
+        n.amount ? Number(n.amount).toFixed(2) : "0.00",
+        n.platformFeeAmount ? Number(n.platformFeeAmount).toFixed(2) : "0.00",
+        n.buyerId ?? "",
+        n.sellerId ?? "",
+        n.listingId ?? "",
+        n.createdAt.toISOString(),
+        n.paidAt ? n.paidAt.toISOString() : "",
+        n.completedAt ? n.completedAt.toISOString() : "",
+      ];
+      return cols.join(",");
+    });
+
+    const csv = header + rows.join("\n");
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="negociacoes_${Date.now()}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    logger.error({ err }, "Erro ao exportar negociações CSV");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// ─── GET /admin/export/disputes ─── CSV de disputas ──────────────────────────
+router.get("/export/disputes", requireAdmin, async (_req, res) => {
+  try {
+    const items = await db
+      .select({
+        id: disputesTable.id,
+        negotiationId: disputesTable.negotiationId,
+        openedBy: disputesTable.openedBy,
+        reason: disputesTable.reason,
+        status: disputesTable.status,
+        resolvedBy: disputesTable.resolvedBy,
+        adminNotes: disputesTable.adminNotes,
+        createdAt: disputesTable.createdAt,
+      })
+      .from(disputesTable)
+      .orderBy(desc(disputesTable.createdAt))
+      .limit(10000);
+
+    const header = "id,negociacao_id,aberto_por,motivo,status,resolvido_por,notas_admin,criado_em\n";
+    const rows = items.map((d) => {
+      const cols = [
+        d.id,
+        d.negotiationId ?? "",
+        d.openedBy ?? "",
+        `"${(d.reason ?? "").replace(/"/g, '""')}"`,
+        d.status ?? "",
+        d.resolvedBy ?? "",
+        `"${(d.adminNotes ?? "").replace(/"/g, '""')}"`,
+        d.createdAt.toISOString(),
+      ];
+      return cols.join(",");
+    });
+
+    const csv = header + rows.join("\n");
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="disputas_${Date.now()}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    logger.error({ err }, "Erro ao exportar disputas CSV");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// ─── DELETE /admin/listings/:id — Remove anúncio (soft delete) ───────────────
+router.delete("/listings/:id", requireAdmin, async (req: AuthenticatedRequest, res) => {
+  try {
+    const listingId = stringParam(req, "id");
+
+    const [listing] = await db
+      .select({ id: listingsTable.id, title: listingsTable.title, status: listingsTable.status })
+      .from(listingsTable)
+      .where(eq(listingsTable.id, listingId))
+      .limit(1);
+
+    if (!listing) {
+      res.status(404).json({ error: "NotFound", message: "Anúncio não encontrado" });
+      return;
+    }
+
+    await db
+      .update(listingsTable)
+      .set({ status: "deleted", updatedAt: new Date() })
+      .where(eq(listingsTable.id, listingId));
+
+    logger.info({ listingId, adminId: req.user!.id, title: listing.title }, "Anúncio deletado pelo admin");
+    res.json({ success: true, message: "Anúncio removido com sucesso" });
+  } catch (err) {
+    logger.error({ err }, "Erro ao deletar anúncio via admin");
+    res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
+  }
+});
+
+// ─── GET /admin/listings — Lista todos os anúncios ───────────────────────────
+router.get("/listings", requireAdmin, async (req, res) => {
+  try {
+    const limit = Math.min(100, Number(req.query["limit"]) || 50);
+    const offset = Math.max(0, Number(req.query["offset"]) || 0);
+    const search = req.query["search"] ? String(req.query["search"]).trim().slice(0, 100) : null;
+
+    const conditions = search
+      ? or(ilike(listingsTable.title, `%${search}%`), ilike(listingsTable.game, `%${search}%`))
+      : undefined;
+
+    const items = await db
+      .select({
+        id: listingsTable.id,
+        title: listingsTable.title,
+        game: listingsTable.game,
+        price: listingsTable.price,
+        status: listingsTable.status,
+        createdAt: listingsTable.createdAt,
+        sellerId: listingsTable.sellerId,
+      })
+      .from(listingsTable)
+      .where(conditions)
+      .orderBy(desc(listingsTable.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    res.json({ listings: items, limit, offset });
+  } catch (err) {
+    logger.error({ err }, "Erro ao listar anúncios via admin");
     res.status(500).json({ error: "InternalError", message: "Ocorreu um erro interno." });
   }
 });

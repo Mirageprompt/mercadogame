@@ -5291,3 +5291,153 @@ export const usePublishConsignment = <
 > => {
   return useMutation(getPublishConsignmentMutationOptions(options));
 };
+
+// ─── Admin Listings ───────────────────────────────────────────────────────────
+
+export type AdminListingItem = {
+  id: string;
+  title: string;
+  game: string;
+  price: number;
+  status: string;
+  createdAt: string;
+  sellerId: string;
+};
+
+export type AdminListingsResponse = {
+  listings: AdminListingItem[];
+  limit: number;
+  offset: number;
+};
+
+export type GetAdminListingsParams = {
+  limit?: number;
+  offset?: number;
+  search?: string;
+};
+
+export const getGetAdminListingsUrl = (params?: GetAdminListingsParams) => {
+  const normalizedParams = new URLSearchParams();
+  if (params?.limit !== undefined) normalizedParams.append("limit", String(params.limit));
+  if (params?.offset !== undefined) normalizedParams.append("offset", String(params.offset));
+  if (params?.search) normalizedParams.append("search", params.search);
+  const qs = normalizedParams.toString();
+  return qs ? `/api/admin/listings?${qs}` : `/api/admin/listings`;
+};
+
+export const getAdminListings = async (
+  params?: GetAdminListingsParams,
+  options?: RequestInit,
+): Promise<AdminListingsResponse> => {
+  return customFetch<AdminListingsResponse>(getGetAdminListingsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetAdminListingsQueryKey = (params?: GetAdminListingsParams) => {
+  return [`/api/admin/listings`, ...(params ? [params] : [])] as const;
+};
+
+export const getGetAdminListingsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getAdminListings>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: GetAdminListingsParams,
+  options?: {
+    query?: UseQueryOptions<Awaited<ReturnType<typeof getAdminListings>>, TError, TData>;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+  const queryKey = queryOptions?.queryKey ?? getGetAdminListingsQueryKey(params);
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminListings>>> = ({ signal }) =>
+    getAdminListings(params, { signal, ...requestOptions });
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getAdminListings>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export function useGetAdminListings<
+  TData = Awaited<ReturnType<typeof getAdminListings>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: GetAdminListingsParams,
+  options?: {
+    query?: UseQueryOptions<Awaited<ReturnType<typeof getAdminListings>>, TError, TData>;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetAdminListingsQueryOptions(params, options);
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+export const getDeleteAdminListingUrl = (id: string) => `/api/admin/listings/${id}`;
+
+export const deleteAdminListing = async (
+  id: string,
+  options?: RequestInit,
+): Promise<SuccessResponse> => {
+  return customFetch<SuccessResponse>(getDeleteAdminListingUrl(id), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteAdminListingMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteAdminListing>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteAdminListing>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["deleteAdminListing"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteAdminListing>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+    return deleteAdminListing(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export const useDeleteAdminListing = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteAdminListing>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof deleteAdminListing>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getDeleteAdminListingMutationOptions(options));
+};
