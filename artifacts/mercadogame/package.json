@@ -59,6 +59,7 @@
     "@expo-google-fonts/syne": "^0.4.2",
     "expo-device": "^8.0.10",
     "expo-notifications": "^0.32.17",
+    "expo-updates": "~29.0.18",
     "firebase": "^12.12.1"
   }
 }
